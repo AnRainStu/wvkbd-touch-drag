@@ -1,9 +1,10 @@
 /* constants */
 /* how tall the keyboard should be by default (can be overriden) */
-#define KBD_PIXEL_HEIGHT 540
+#define KBD_PIXEL_HEIGHT 432
 
 /* how tall the keyboard should be by default (can be overriden) */
-#define KBD_PIXEL_LANDSCAPE_HEIGHT 540
+#define KBD_PIXEL_LANDSCAPE_HEIGHT 432
+#define RESIZABLE_ANSI 1
 
 /* spacing around each key */
 #define KBD_KEY_BORDER 2

@@ -45,6 +45,15 @@ can be patched to add new features.
 *-L* _pixels_
 	Height of the keyboard in pixels, for horizontal/landscape mode
 
+*--height* _pixels_
+	Request a key-area height for both orientations, excluding the top bar.
+
+*--key-aspect* _ratio_
+	Desktop 1u key width-to-height ratio, from 0.5 to 2.0 (default 1.0).
+
+*--dragbar-height* _pixels_
+	Requested top touch bar height (default and minimum request 92).
+
 *--fn* _font_
 	set font and size (e.g. DejaVu Sans 20)
 
@@ -78,7 +87,10 @@ can be patched to add new features.
 	Width ratio when docked [0.3-1.0]. Defaults to 0.68.
 
 *--width* _int_
-	Explicit custom width in pixels.
+	Requested panel width in pixels. The desktop layout scales proportionally
+	to fit the requested width and height, subject to usable-area and minimum
+	key-size limits. Explicit size flags take precedence over the saved size
+	at launch.
 
 *--corner-radius* _int_
 	Corner radius in pixels for the keyboard window background (defaults to 16 when docked,

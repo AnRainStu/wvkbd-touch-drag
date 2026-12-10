@@ -133,8 +133,10 @@ drwsurf_flip(struct drwsurf *ds)
 void
 drw_draw_text(struct drwsurf *ds, Color color, uint32_t x, uint32_t y,
               uint32_t w, uint32_t h, uint32_t b, const char *label,
-              PangoFontDescription *font_description)
+              PangoFontDescription *font_description, double scale)
 {
+    if (w <= 2 * b || h <= 2 * b)
+        return;
     drwsurf_flip(ds);
     struct drwbuf *d = ds->back_buffer;
     drwsurf_damage(ds, x, y, w, h);
@@ -146,16 +148,22 @@ drw_draw_text(struct drwsurf *ds, Color color, uint32_t x, uint32_t y,
     cairo_set_source_rgba(
         d->cairo, color.bgra[2] / (double)255, color.bgra[1] / (double)255,
         color.bgra[0] / (double)255, color.bgra[3] / (double)255);
-    cairo_move_to(d->cairo, x + w / 2, y + h / 2);
-
     pango_layout_set_text(d->layout, label, -1);
-    pango_layout_set_width(d->layout, (w - (b * 2)) * PANGO_SCALE);
-    pango_layout_set_height(d->layout, (h - (b * 2)) * PANGO_SCALE);
+    pango_layout_set_width(d->layout, -1);
+    pango_layout_set_height(d->layout, -1);
 
-    int width, height;
-    pango_layout_get_pixel_size(d->layout, &width, &height);
-
-    cairo_rel_move_to(d->cairo, -width / 2, -height / 2);
+    PangoRectangle ink, logical;
+    pango_layout_get_pixel_extents(d->layout, &ink, &logical);
+    int left = MIN(ink.x, logical.x), top = MIN(ink.y, logical.y);
+    int width = MAX(ink.x + ink.width, logical.x + logical.width) - left;
+    int height = MAX(ink.y + ink.height, logical.y + logical.height) - top;
+    double fit = fmin(scale, fmin((w - 2 * b) / (double)MAX(width, 1),
+                                (h - 2 * b) / (double)MAX(height, 1)));
+    cairo_rectangle(d->cairo, x + b, y + b, w - 2 * b, h - 2 * b);
+    cairo_clip(d->cairo);
+    cairo_move_to(d->cairo, x + (w - width * fit) / 2 - left * fit,
+                  y + (h - height * fit) / 2 - top * fit);
+    cairo_scale(d->cairo, fit, fit);
 
     pango_cairo_show_layout(d->cairo, d->layout);
     cairo_restore(d->cairo);
@@ -282,6 +290,8 @@ setup_buffer(struct drwsurf *drwsurf, struct drwbuf *drwbuf)
     drwbuf->cairo = cairo_create(drwbuf->cairo_surf);
     cairo_scale(drwbuf->cairo, drwsurf->scale, drwsurf->scale);
     cairo_set_antialias(drwbuf->cairo, CAIRO_ANTIALIAS_NONE);
+    if (drwbuf->layout)
+        g_object_unref(drwbuf->layout);
     drwbuf->layout = pango_cairo_create_layout(drwbuf->cairo);
     pango_layout_set_auto_dir(drwbuf->layout, false);
     cairo_save(drwbuf->cairo);

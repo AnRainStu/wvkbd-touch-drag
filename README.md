@@ -9,25 +9,25 @@ keymap and input engine. It has a touch-only grip above the keys, a centered
 initial position 28 logical pixels above the bottom of the usable area, and a
 small **⌄** arrow at the right of the top bar. It closes the keyboard from any
 layout, including symbol pages, and the next launch in the same session restores
-the last dragged position. The default
+the last dragged position. Only one instance can run per Wayland socket. The default
 layer is `overlay`, the exclusive zone is zero, and keyboard interactivity is
 `none`. The grip sends no keys.
 
 ### Using it on an ARM64 tablet
 
-Download `wvkbd-touch-drag-0.21-4-aarch64.pkg.tar.zst` and `SHA256SUMS` from
-[v0.21-touch-drag.4](https://github.com/AnRainStu/wvkbd-touch-drag/releases/tag/v0.21-touch-drag.4).
+Download `wvkbd-touch-drag-0.21-5-aarch64.pkg.tar.zst` and `SHA256SUMS` from
+[v0.21-touch-drag.5](https://github.com/AnRainStu/wvkbd-touch-drag/releases/tag/v0.21-touch-drag.5).
 On Arch Linux ARM (`uname -m` reports `aarch64`), verify and install:
 
 ```sh
-grep '  wvkbd-touch-drag-0.21-4-aarch64.pkg.tar.zst$' SHA256SUMS | sha256sum -c - &&
-  sudo pacman -U ./wvkbd-touch-drag-0.21-4-aarch64.pkg.tar.zst
+grep '  wvkbd-touch-drag-0.21-5-aarch64.pkg.tar.zst$' SHA256SUMS | sha256sum -c - &&
+  sudo pacman -U ./wvkbd-touch-drag-0.21-5-aarch64.pkg.tar.zst
 ```
 
 After a successful install, launch it from the niri desktop:
 
 ```sh
-/usr/bin/wvkbd-touch-drag -H 540 -L 540 --no-popup
+/usr/bin/wvkbd-touch-drag --no-popup
 ```
 
 Run the final command in the **niri desktop** after closing any other active
@@ -35,9 +35,10 @@ on-screen keyboard. The release has SHA-256 checksums and no package signature;
 leave your pacman policy in place. The package owns only its two named commands
 and license files. It neither conflicts with nor provides/replaces upstream
 `wvkbd` because it does not install any of its paths. It does not migrate a
-manual installation. Installing 0.21-4 upgrades 0.21-3 in place. In an existing
+manual installation. Installing 0.21-5 upgrades 0.21-4 in place. In an existing
 desktop launcher, use the absolute command above and remove old `simple,special`
-layer selections, old height flags (including `-H 400 -L 400`), and old appearance overrides.
+layer selections and fixed size flags such as `-H 540 -L 540` if you want the
+saved touch size to take precedence on the next launch.
 Leave any login launcher pointed at its existing executable.
 
 For the original desktop layout or the compact mobile layout:
@@ -49,14 +50,14 @@ For the original desktop layout or the compact mobile layout:
 
 ### 75% key coverage and sizing
 
-| Row | Keys | Count | Minimum hit width at 2048×1280 |
+| Row | Keys | Count | Default 1u hit area (logical px) |
 | --- | --- | ---: | ---: |
-| F | Esc, F1–F12 · Ins, Del | 15 | 99 |
-| Number | `` ` ``, 1–0, `-`, `=`, Backspace · End | 15 | 99 |
-| Q | Tab, Q–P, `[`, `]`, `\` · PgUp | 15 | 99 |
-| A | Caps, A–L, `;`, `'`, Enter · PgDn | 14 | 99 |
-| Z | Shift, Z–M, `,`, `.`, `/`, Shift · ↑ | 13 | 99 |
-| Bottom | Ctrl, Super, Alt, Space, AltGr, Fn · ← ↓ → | 9 | 99 |
+| F | Esc, F1–F12 · Ins, Del | 15 | 72×72 |
+| Number | `` ` ``, 1–0, `-`, `=`, Backspace · End | 15 | 72×72 |
+| Q | Tab, Q–P, `[`, `]`, `\` · PgUp | 15 | 72×72 |
+| A | Caps, A–L, `;`, `'`, Enter · PgDn | 14 | 72×72 |
+| Z | Shift, Z–M, `,`, `.`, `/`, Shift · ↑ | 13 | 72×72 |
+| Bottom | Ctrl, Super, Alt, Space, AltGr, Fn · ← ↓ → | 9 | 72×72 |
 
 Total: 81 keys, plus the separate header arrow. Following the manufacturer's
 front-view photo, Home and right Ctrl are on the secondary page rather than
@@ -67,16 +68,56 @@ customized, and omit `--auto` so Fcitx5/Rime can keep its input-method connectio
 pages; `Abc` returns to the main layout. Shift/AltGr and upstream Compose
 remain available. The main layout has no separate numeric keypad.
 
-Use `-H 540 -L 540` (the new defaults) on a 2048×1280 logical output. The keyboard
-is `floor(2048 × 0.78) = 1597` logical pixels wide by default. Each main row
-spans 16 units; the narrowest key is one unit, or at least
-`floor(1597 / 16) = 99` logical pixels. The six rows are 90 pixels high,
-plus a separate 92-pixel header, for a total height of 632. On shorter
-outputs the panel fits within the usable height less the initial 28-pixel
-bottom gap. Use `--width` to widen it if needed. If 2048×1280 is the physical
-mode at scale 1.6667 (roughly 1229×768 logical), use `--width 1056` for
-66-logical-pixel minimum key width. Based on a measured 28 logical pixels
-≈ 3.7 mm, the 92-pixel header is about 12.2 mm, 90-pixel rows about 11.9 mm.
+The F row has 15 keys and four quarter-unit gaps, for 16u across. Every
+other row also spans 16u including navigation or arrow keys and padding.
+At the default 72px per row, Backspace is 144px (2u), left Shift and Enter
+are 162px (2.25u), and Space is 450px (6.25u). Other sizes round fractional
+widths to whole pixels. Six 72px rows give a 432px key area, 20% shorter than
+before and still 12px above the minimum 1u target on a typical output.
+
+| 2048×1280 logical usable output, aspect 1.0 | Whole panel | 1u hit area |
+| --- | ---: | ---: |
+| Default | 1244×524 | 72×72 |
+| Minimum | 1052×452 | 60×60 |
+| Maximum | 1996×806 | 119×119 |
+
+Panel width is 16 times the rounded 1u width plus the resize gutter (92px
+on typical outputs). Height is six rows plus the header. The size fits the
+usable area with 48px horizontal allowance and an initial 28px bottom gap
+on normal outputs. On a smaller output the whole key area scales down, even
+below 60px if necessary; controls can also shrink on very small outputs.
+For example, if 2048×1280 is the physical mode rather than the logical one,
+at scale 1.6667 the approximate 1229×768 logical output fits a 1180×500
+panel with 68×68 keys, without removing any keys.
+
+### Resizing and startup priority
+
+Touch the **↘** at lower right and drag in or out with one finger. The new
+size applies on release and preserves the aspect ratio. The handle is in
+its own 92×92 logical target on normal outputs. It does not overlap the
+keys, top grip, or close arrow. Key labels scale with the rows; long labels
+shrink further to fit their keycaps.
+
+| Option | Default or effect |
+| --- | --- |
+| `--height N` | Requested key-area height for both orientations; default 432px |
+| `-H N` / `-L N` | Set the portrait / landscape key-area height; last applicable height flag wins |
+| `--width N` | Requested whole-panel width, including gutter; when both width and a height are set, the smaller scale wins |
+| `--key-aspect R` | 1u width ÷ height before pixel rounding; 0.5–2.0, default 1.0 |
+| `--dragbar-height N` | Header height, default and minimum request 92px |
+| `--bg-alpha N` | Panel background alpha, default 217/255 |
+| `--corner-radius N` | Outer panel radius, default 20px |
+
+At launch, explicit size flags override the saved size, then built-in
+defaults apply where there is no saved or explicit value. `--width` alone
+sets the scale by width; `--key-aspect` overrides the saved aspect separately.
+All requests are subject to the touch minimum and usable-area maximum.
+Dragging supersedes startup size flags for the current process and saves
+the key-area height and aspect to `${XDG_CONFIG_HOME:-$HOME/.config}/wvkbd-touch-drag/state`.
+On the next launch omit size flags to reuse the saved size. CLI requests
+alone do not rewrite it. Delete the state file with the keyboard closed
+to reset the saved size. This sizing mode applies to the desktop executable;
+the mobile executable keeps its existing layout sizing.
 
 ### Appearance and touch controls
 
@@ -104,7 +145,7 @@ mode at scale 1.6667 (roughly 1229×768 logical), use `--width 1056` for
    in the same field. After a second close/reopen, check ordinary typing is
    unaffected and no modifier remains held.
 
-The saved state is only two margins in
+Position is saved separately as two margins in
 `$XDG_RUNTIME_DIR/wvkbd-position.$WAYLAND_DISPLAY` (default socket name:
 `wayland-0`). This survives closing the keyboard but is session-local, so it
 is not guaranteed to survive logout or reboot. With the keyboard closed,
@@ -127,10 +168,11 @@ the bounds; there is no cross-output drag.
 
 **Verification:** the ARM64 package was built and installed with ARM64
 `makepkg` and `pacman -U` in an isolated Arch Linux ARM userland on x86-64.
-The six-row geometry and all 81 key centers were checked. ARGB render checks
-at 1× and 2× covered opacity, the header control, and clear outer corners.
-With synthetic touch in nested niri, **⌄** closed the layer and relaunching
-restored the dragged margins.
+The six-row geometry and all 81 key centers were checked. Render checks
+covered square keycaps, the header control, opacity and transparent corners.
+Synthetic touch in nested niri exercised both resize limits, the independent
+close target, restoring position and size across relaunches, CLI precedence,
+malformed state, and focus retention.
 Physical touch, scaling and Fcitx5/Rime behavior remain to be tested on-device.
 
 ### Rebuilding

@@ -5,10 +5,13 @@
 #include "proto/viewporter-client-protocol.h"
 #include "proto/input-method-unstable-v2-protocol.h"
 #include <errno.h>
+#include <fcntl.h>
+#include <math.h>
 #include <linux/input-event-codes.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#include <sys/file.h>
 #include <sys/mman.h>
 #include <sys/signalfd.h>
 #include <poll.h>
@@ -22,9 +25,7 @@
 #include "drag.h"
 
 /* lazy die macro */
-#define die(...)                                                               \
-    fprintf(stderr, __VA_ARGS__);                                              \
-    exit(1)
+#define die(...) do { fprintf(stderr, __VA_ARGS__); exit(1); } while (0)
 
 /* array size */
 #define countof(x) (sizeof(x) / sizeof(*x))
@@ -77,6 +78,15 @@ static int32_t drag_left, drag_bottom, drag_x, drag_y;
 static char *position_path;
 static uint32_t height, normal_height, landscape_height;
 static uint32_t dragbar_height = DRAG_HANDLE_HEIGHT;
+static double key_aspect = 1.0;
+static bool resizing, resize_pending;
+#ifdef RESIZABLE_ANSI
+static bool aspect_defined;
+static uint32_t saved_height;
+#endif
+static uint32_t resized_height;
+static int32_t resize_dx, resize_dy;
+static char *size_path;
 static int rounding = DEFAULT_ROUNDING;
 static bool hidden = false;
 static bool im_auto = false;
@@ -149,6 +159,7 @@ static void im_unavailable(void *data, struct zwp_input_method_v2 *zwp_input_met
 static void redimension_keyboard();
 static void show();
 static void hide();
+static void apply_resize(void);
 
 /* event handlers */
 static const struct zwp_input_method_v2_listener input_method_listener = {
@@ -286,6 +297,29 @@ load_position(void)
 }
 
 static void
+lock_instance(void)
+{
+    const char *socket = getenv("WAYLAND_DISPLAY");
+    if (!socket || !*socket)
+        socket = "wayland-0";
+    const char *runtime = getenv("XDG_RUNTIME_DIR");
+    if (socket[0] != '/' && (!runtime || runtime[0] != '/'))
+        return;
+    char *path = socket[0] == '/' ? g_strdup_printf("%s.wvkbd-lock", socket) :
+                 g_strdup_printf("%s/%s.wvkbd-lock", runtime, socket);
+    int fd = open(path, O_RDWR | O_CREAT | O_CLOEXEC | O_NOFOLLOW, 0600);
+    if (fd < 0)
+        die("Cannot open keyboard lock %s: %s\n", path, strerror(errno));
+    if (flock(fd, LOCK_EX | LOCK_NB) < 0) {
+        if (errno == EWOULDBLOCK)
+            die("wvkbd is already running on %s\n", socket);
+        die("Cannot lock keyboard on %s: %s\n", socket, strerror(errno));
+    }
+    /* Keep the lock and its file until process exit so remapping is exclusive. */
+    g_free(path);
+}
+
+static void
 save_position(void)
 {
     if (left_margin == drag_left && bottom_margin == drag_bottom)
@@ -319,13 +353,48 @@ set_position(void)
     zwlr_layer_surface_v1_set_margin(layer_surface, 0, 0, bottom_margin, left_margin);
 }
 
+static void
+load_size(void)
+{
+#ifdef RESIZABLE_ANSI
+    size_path = g_build_filename(g_get_user_config_dir(), "wvkbd-touch-drag", "state", NULL);
+    FILE *file = fopen(size_path, "r");
+    if (file) {
+        long long rows_height;
+        double aspect;
+        char extra;
+        if (fscanf(file, "%10lld %lf %c", &rows_height, &aspect, &extra) == 2 &&
+            rows_height > 0 && rows_height <= INT32_MAX && aspect >= 0.5 && aspect <= 2.0) {
+            saved_height = rows_height;
+            if (!aspect_defined)
+                key_aspect = aspect;
+        }
+        fclose(file);
+    }
+#endif
+}
+
+static void
+save_size(void)
+{
+    if (!size_path)
+        return;
+    char *dir = g_path_get_dirname(size_path);
+    char *contents = g_strdup_printf("%u %.17g\n", resized_height, key_aspect);
+    if (g_mkdir_with_parents(dir, 0700) != 0 ||
+        !g_file_set_contents(size_path, contents, -1, NULL))
+        fprintf(stderr, "Could not save keyboard size to %s\n", size_path);
+    g_free(contents);
+    g_free(dir);
+}
+
 void
 wl_touch_down(void *data, struct wl_touch *wl_touch, uint32_t serial,
               uint32_t time, struct wl_surface *surface, int32_t id,
               wl_fixed_t x, wl_fixed_t y)
 {
     if (!layer_surface_configured || !popup_xdg_surface_configured ||
-        surface != draw_surf.surf || touch_active) {
+        surface != draw_surf.surf || touch_active || resize_pending) {
         return;
     }
 
@@ -337,6 +406,15 @@ wl_touch_down(void *data, struct wl_touch *wl_touch, uint32_t serial,
     touch_id = id;
     cur_press = false;
     kbd_unpress_key(&keyboard, time);
+
+    if (kbd_on_resize_handle(&keyboard, touch_x, touch_y)) {
+        resizing = true;
+        drag_x = touch_x;
+        drag_y = touch_y;
+        resize_dx = resize_dy = 0;
+        kbd_clear_last_popup(&keyboard);
+        return;
+    }
 
     if (touch_y >= 0 && touch_y < (int32_t)keyboard.handle_height) {
         if (kbd_on_hide_button(&keyboard, touch_x, touch_y)) {
@@ -370,7 +448,10 @@ wl_touch_up(void *data, struct wl_touch *wl_touch, uint32_t serial,
         return;
     }
     touch_active = false;
-    if (dragging) {
+    if (resizing) {
+        resizing = false;
+        resize_pending = resize_dx || resize_dy;
+    } else if (dragging) {
         dragging = false;
         save_position();
     } else {
@@ -386,6 +467,11 @@ wl_touch_motion(void *data, struct wl_touch *wl_touch, uint32_t time,
         return;
     }
 
+    if (resizing) {
+        resize_dx = wl_fixed_to_int(x) - drag_x;
+        resize_dy = wl_fixed_to_int(y) - drag_y;
+        return;
+    }
     if (dragging) {
         /* shortcut: assumes niri/Smithay's fixed grab origin; revisit for other compositors. */
         int32_t left = clamp_margin((int64_t)drag_left + wl_fixed_to_int(x) - drag_x,
@@ -421,7 +507,9 @@ wl_touch_cancel(void *data, struct wl_touch *wl_touch)
         return;
     }
     touch_active = false;
-    if (dragging) {
+    if (resizing) {
+        resizing = false;
+    } else if (dragging) {
         dragging = false;
         save_position();
     } else {
@@ -698,12 +786,29 @@ redimension_keyboard()
     }
 
     uint32_t max_width = available_width > 48 ? available_width - 48 : 1;
-    uint32_t wanted_width = custom_width ? custom_width : available_width * 0.78;
-    keyboard.w = wanted_width < max_width ? wanted_width : max_width;
     keyboard.handle_height = available_height / 4 < dragbar_height ?
                              available_height / 4 : dragbar_height;
     /* Allow six full-height rows on scaled tablet outputs. */
     uint32_t max_height = available_height > 56 ? available_height - 28 : available_height;
+#ifdef RESIZABLE_ANSI
+    uint32_t requested = height ? height : saved_height ? saved_height : KBD_PIXEL_HEIGHT;
+    if (custom_width && !height)
+        requested = INT32_MAX;
+    if (resized_height)
+        requested = resized_height;
+    struct ansi_size size = ansi_size_for(max_width, max_height - keyboard.handle_height,
+                                         resized_height ? 0 : custom_width, requested, key_aspect);
+    if (!size.unit_w || !size.unit_h)
+        die("Output too small for keyboard\n");
+    keyboard.resize_gutter = size.gutter;
+    keyboard.w = ANSI_UNITS * size.unit_w + size.gutter;
+    height = ANSI_ROWS * size.unit_h;
+    if (size.unit_w < MIN_KEY_SIZE || size.unit_h < MIN_KEY_SIZE)
+        fprintf(stderr, "Output too small for 60px keys: %ux%u logical pixels\n", size.unit_w, size.unit_h);
+#else
+    uint32_t wanted_width = custom_width ? custom_width : available_width * 0.78;
+    keyboard.w = wanted_width < max_width ? wanted_width : max_width;
+#endif
     if (height > max_height - keyboard.handle_height)
         height = max_height - keyboard.handle_height;
     height += keyboard.handle_height;
@@ -713,6 +818,45 @@ redimension_keyboard()
     keyboard.prevlayout = keyboard.layout;
     keyboard.last_abc_layout = keyboard.layout;
     keyboard.last_abc_index = 0;
+}
+
+static void
+apply_resize(void)
+{
+    resize_pending = false;
+    if (!layer_surface || hidden || keyboard.dismiss)
+        return;
+    /* Project the drag onto the direction the corner can move at this aspect. */
+    double horizontal = ANSI_UNITS * key_aspect, vertical = ANSI_ROWS;
+    double delta = (resize_dx * horizontal + resize_dy * vertical) /
+                   (horizontal * horizontal + vertical * vertical);
+    int64_t requested = (int64_t)(keyboard.h - keyboard.handle_height) + lround(delta) * ANSI_ROWS;
+    struct ansi_size size = ansi_size_for(available_width > 48 ? available_width - 48 : 1,
+        (available_height > 56 ? available_height - 28 : available_height) - keyboard.handle_height,
+        0, requested > 0 ? requested : 1, key_aspect);
+    uint32_t new_height = size.unit_h * ANSI_ROWS;
+    if (new_height == keyboard.h - keyboard.handle_height)
+        return;
+    struct layout *layout = keyboard.layout, *previous = keyboard.prevlayout;
+    struct layout *last_abc = keyboard.last_abc_layout;
+    size_t index = keyboard.layer_index, abc_index = keyboard.last_abc_index;
+    int32_t new_bottom = clamp_margin((int64_t)bottom_margin + keyboard.h -
+                                      new_height - keyboard.handle_height,
+                                      available_height, new_height + keyboard.handle_height);
+    drag_left = left_margin;
+    drag_bottom = bottom_margin;
+    bottom_margin = new_bottom;
+    position_saved = true;
+    resized_height = new_height;
+    hide();
+    show();
+    keyboard.layout = layout;
+    keyboard.prevlayout = previous;
+    keyboard.last_abc_layout = last_abc;
+    keyboard.layer_index = index;
+    keyboard.last_abc_index = abc_index;
+    save_position();
+    save_size();
 }
 
 void
@@ -805,6 +949,10 @@ usage(char *argv0)
             "  -O          - Print intersected keys to standard output\n");
     fprintf(stderr, "  -H [int]    - Height in pixels\n");
     fprintf(stderr, "  -L [int]    - Landscape height in pixels\n");
+    fprintf(stderr, "  --height [int] - Key area height in both orientations\n");
+#ifdef RESIZABLE_ANSI
+    fprintf(stderr, "  --key-aspect [0.5-2.0] - ANSI key width/height (default 1.0)\n");
+#endif
     fprintf(stderr, "  -R [int]    - Rounding radius in pixels\n");
     fprintf(stderr, "  --fn [font] - Set font (e.g: DejaVu Sans 20)\n");
     fprintf(stderr, "  --hidden    - Start hidden (send SIGUSR2 to show)\n");
@@ -844,7 +992,11 @@ usage(char *argv0)
                     "landscape layers\n");
     fprintf(stderr, "  --dock [left|right|full] - Dock keyboard to left or right edge\n");
     fprintf(stderr, "  --ratio [0.3-1.0]        - Screen width ratio for docked keyboard\n");
+#ifdef RESIZABLE_ANSI
+    fprintf(stderr, "  --width [pixels]         - Requested panel width including resize gutter\n");
+#else
     fprintf(stderr, "  --width [pixels]         - Custom fixed width in pixels\n");
+#endif
     fprintf(stderr, "  --corner-radius [pixels] - Outer radius (default %d, 0 for square)\n", DEFAULT_CORNER_RADIUS);
     fprintf(stderr, "  --bg-alpha [0-255]       - Background opacity (default %d)\n", DEFAULT_BG_ALPHA);
     fprintf(stderr, "  --dragbar-height [pixels] - Top touch bar height (default %d)\n", DRAG_HANDLE_HEIGHT);
@@ -892,6 +1044,10 @@ hide()
         xdg_popup_destroy(popup_xdg_popup);
         popup_xdg_popup = NULL;
     }
+    if (popup_draw_surf_viewport) {
+        wp_viewport_destroy(popup_draw_surf_viewport);
+        popup_draw_surf_viewport = NULL;
+    }
     if (popup_xdg_surface) {
         xdg_surface_destroy(popup_xdg_surface);
         popup_xdg_surface = NULL;
@@ -917,6 +1073,9 @@ hide()
 
     wl_surface_destroy(draw_surf.surf);
     draw_surf.attached = false;
+    popup_draw_surf.attached = false;
+    popup_xdg_surface_configured = false;
+    keyboard.last_popup_w = keyboard.last_popup_h = 0;
 
     hidden = true;
 }
@@ -1038,8 +1197,10 @@ main(int argc, char **argv)
     /* parse command line arguments */
     char *layer_names_list = NULL, *landscape_layer_names_list = NULL;
     char *fc_font_pattern = NULL;
+#ifndef RESIZABLE_ANSI
     height = landscape_height = KBD_PIXEL_LANDSCAPE_HEIGHT;
     normal_height = KBD_PIXEL_HEIGHT;
+#endif
 
     char *tmp;
     if ((tmp = getenv("WVKBD_LAYERS")))
@@ -1203,13 +1364,28 @@ main(int argc, char **argv)
                 usage(argv[0]);
                 exit(1);
             }
-            normal_height = atoi(argv[++i]);
+            normal_height = parse_appearance_option("-H", argv[++i], INT32_MAX);
+            if (!normal_height) die("-H must be positive\n");
         } else if (!strcmp(argv[i], "-L")) {
             if (i >= argc - 1) {
                 usage(argv[0]);
                 exit(1);
             }
-            height = landscape_height = atoi(argv[++i]);
+            landscape_height = parse_appearance_option("-L", argv[++i], INT32_MAX);
+            if (!landscape_height) die("-L must be positive\n");
+        } else if (!strcmp(argv[i], "--height")) {
+            if (i >= argc - 1) die("--height requires a value\n");
+            normal_height = landscape_height = parse_appearance_option("--height", argv[++i], INT32_MAX);
+            if (!normal_height) die("--height must be positive\n");
+#ifdef RESIZABLE_ANSI
+        } else if (!strcmp(argv[i], "--key-aspect")) {
+            if (i >= argc - 1) die("--key-aspect requires a value\n");
+            char *end;
+            key_aspect = strtod(argv[++i], &end);
+            if (end == argv[i] || *end || !(key_aspect >= 0.5 && key_aspect <= 2.0))
+                die("--key-aspect requires a number from 0.5 to 2.0\n");
+            aspect_defined = true;
+#endif
         } else if (!strcmp(argv[i], "-R")) {
             if (i >= argc - 1) {
                 usage(argv[0]);
@@ -1307,7 +1483,8 @@ main(int argc, char **argv)
                 usage(argv[0]);
                 exit(1);
             }
-            custom_width = atoi(argv[++i]);
+            custom_width = parse_appearance_option("--width", argv[++i], INT32_MAX);
+            if (!custom_width) die("--width must be positive\n");
         } else if (!strcmp(argv[i], "--ratio")) {
             if (i >= argc - 1) {
                 usage(argv[0]);
@@ -1351,6 +1528,7 @@ main(int argc, char **argv)
             schemes[i].rounding = rounding;
     }
 
+    lock_instance();
     display = wl_display_connect(NULL);
     if (display == NULL) {
         die("Failed to create display\n");
@@ -1417,6 +1595,7 @@ main(int argc, char **argv)
     }
 
     load_position();
+    load_size();
     if (!hidden)
         show();
 
@@ -1452,6 +1631,8 @@ main(int argc, char **argv)
 
         if (fds[WAYLAND_FD].revents & POLLIN)
             wl_display_dispatch(display);
+        if (resize_pending)
+            apply_resize();
         if (fds[WAYLAND_FD].revents & POLLERR) {
             die("Exceptional condition on wayland socket.\n");
         }
@@ -1488,5 +1669,6 @@ main(int argc, char **argv)
     }
 
     free(position_path);
+    g_free(size_path);
     return 0;
 }

@@ -262,6 +262,14 @@ kbd_on_hide_button(const struct kbd *kb, uint32_t x, uint32_t y)
     return y < kb->handle_height && x < kb->w && x >= kb->w - hide_button_width(kb);
 }
 
+bool
+kbd_on_resize_handle(const struct kbd *kb, uint32_t x, uint32_t y)
+{
+    return kb->resize_gutter && x < kb->w && y < kb->h &&
+        x >= kb->w - kb->resize_gutter && y >= kb->handle_height &&
+        y >= kb->h - (kb->h < RESIZE_HANDLE_SIZE ? kb->h : RESIZE_HANDLE_SIZE);
+}
+
 struct key *
 kbd_get_key(struct kbd *kb, uint32_t x, uint32_t y)
 {
@@ -693,6 +701,10 @@ kbd_draw_key(struct kbd *kb, struct key *k, enum key_draw_type type)
         fprintf(stderr, "Draw key +%d+%d %dx%d -> %s\n", k->x, k->y, k->w, k->h,
                 label);
     struct clr_scheme *scheme = &kb->schemes[k->scheme];
+    if (k->w <= 2 * KBD_KEY_BORDER || k->h <= 2 * KBD_KEY_BORDER)
+        return;
+    double font_scale = kb->resize_gutter ?
+        (kb->h - kb->handle_height) / 432.0 : 1.0;
 
     switch (type) {
     case None:
@@ -700,7 +712,7 @@ kbd_draw_key(struct kbd *kb, struct key *k, enum key_draw_type type)
         draw_inset(kb->surf, k->x, k->y, k->w, k->h, KBD_KEY_BORDER,
                    scheme->fg, scheme->rounding);
         drw_draw_text(kb->surf, scheme->text, k->x, k->y, k->w, k->h,
-                  KBD_KEY_BORDER, label, scheme->font_description);
+                  KBD_KEY_BORDER, label, scheme->font_description, font_scale);
         break;
     case Press:
         draw_inset(kb->surf, k->x, k->y, k->w, k->h, KBD_KEY_BORDER,
@@ -709,17 +721,17 @@ kbd_draw_key(struct kbd *kb, struct key *k, enum key_draw_type type)
         drw_draw_text(kb->surf,
                   kb->show_highlight ? scheme->text_press : scheme->text,
                   k->x, k->y, k->w, k->h, KBD_KEY_BORDER, label,
-                  scheme->font_description);
+                  scheme->font_description, font_scale);
         break;
     case Swipe:
         draw_over_inset(kb->surf, k->x, k->y, k->w, k->h, KBD_KEY_BORDER,
                         scheme->swipe, scheme->rounding);
         drw_draw_text(kb->surf, scheme->text_swipe, k->x, k->y, k->w, k->h,
-                  KBD_KEY_BORDER, label, scheme->font_description);
+                  KBD_KEY_BORDER, label, scheme->font_description, font_scale);
         break;
     default:
         drw_draw_text(kb->surf, scheme->text, k->x, k->y, k->w, k->h,
-                  KBD_KEY_BORDER, label, scheme->font_description);
+                  KBD_KEY_BORDER, label, scheme->font_description, font_scale);
     }
 
 
@@ -740,7 +752,7 @@ kbd_draw_key(struct kbd *kb, struct key *k, enum key_draw_type type)
         drw_draw_text(kb->popup_surf,
                       kb->show_highlight ? scheme->text_press : scheme->text,
                       k->x, kb->last_popup_y, k->w, k->h, KBD_KEY_BORDER, label,
-                      scheme->font_description);
+                      scheme->font_description, font_scale);
     }
 }
 
@@ -766,7 +778,16 @@ kbd_draw_layout(struct kbd *kb)
     if (kb->handle_height >= 24 && button_width >= 24)
         drw_draw_text(d, kb->schemes[1].text, kb->w - button_width, 0,
                       button_width, kb->handle_height, 0, "⌄",
-                      kb->schemes[1].font_description);
+                      kb->schemes[1].font_description, 1.0);
+
+    if (kb->resize_gutter) {
+        uint32_t size = kb->h - kb->handle_height;
+        if (size > RESIZE_HANDLE_SIZE)
+            size = RESIZE_HANDLE_SIZE;
+        drw_draw_text(d, kb->schemes[1].text, kb->w - kb->resize_gutter,
+                      kb->h - size, kb->resize_gutter, size, 0, "↘",
+                      kb->schemes[1].font_description, 1.0);
+    }
 
     while (next_key->type != Last) {
         if ((next_key->type == Pad) || (next_key->type == EndRow)) {
@@ -806,7 +827,7 @@ kbd_resize(struct kbd *kb, struct layout *layouts, uint8_t layoutcount)
                 fprintf(stderr, "Initialising unnamed layout %d, keymap %s\n",
                         i, layouts[i].keymap_name);
         }
-        kbd_init_layout(&layouts[i], kb->w, kb->h - kb->handle_height,
+        kbd_init_layout(&layouts[i], kb->w - kb->resize_gutter, kb->h - kb->handle_height,
                         kb->handle_height);
     }
     kbd_draw_layout(kb);
