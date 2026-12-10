@@ -15,32 +15,7 @@ layer is `overlay`, the exclusive zone is zero, and keyboard interactivity is
 
 ### Using it on an ARM64 tablet
 
-The project publishes an unofficial pacman repository for Arch Linux ARM
-(`aarch64`). Add this section at the end of `/etc/pacman.conf`, below the
-distribution's repositories:
-
-```ini
-[wvkbd-touch-drag]
-SigLevel = Optional TrustedOnly
-Server = https://anrainstu.github.io/pacman/$arch
-```
-
-Then install with a full system upgrade:
-
-```sh
-sudo pacman -Syu wvkbd-touch-drag
-```
-
-The package and repository databases are **unsigned**. `Optional` permits
-missing signatures; `TrustedOnly` still requires a fully trusted key for
-any signature that is present. `TrustAll` would also accept signatures from
-keys in the keyring that are not fully trusted, and is unnecessary here.
-Keep this exception in the `[wvkbd-touch-drag]` section. HTTPS protects the
-transfer, and pacman checks the package against the repository database.
-If the hosting account is compromised, an attacker could replace both.
-The repository does not provide an x86-64 package.
-
-For a direct install instead, download `wvkbd-touch-drag-0.21-7-aarch64.pkg.tar.zst` and `SHA256SUMS` from
+Download `wvkbd-touch-drag-0.21-7-aarch64.pkg.tar.zst` and `SHA256SUMS` from
 [v0.21-touch-drag.7](https://github.com/AnRainStu/wvkbd-touch-drag/releases/tag/v0.21-touch-drag.7).
 On Arch Linux ARM (`uname -m` reports `aarch64`), verify and install:
 
