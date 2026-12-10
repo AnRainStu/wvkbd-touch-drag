@@ -1,6 +1,6 @@
 pkgname=wvkbd-touch-drag
 pkgver=0.21
-pkgrel=5
+pkgrel=6
 pkgdesc='Resizable Wayland touchscreen keyboard with an 81-key 75% ANSI layout'
 arch=('aarch64')
 url='https://github.com/AnRainStu/wvkbd-touch-drag'
@@ -8,8 +8,8 @@ license=('GPL-3.0-only' 'MIT')
 depends=('glibc' 'wayland' 'libxkbcommon' 'pango' 'cairo' 'harfbuzz' 'glib2' 'ttf-dejavu')
 makedepends=('pkgconf')
 # Distinct entry points: coexists with wvkbd and does not provide its commands.
-source=("$url/releases/download/v0.21-touch-drag.5/$pkgname-$pkgver.tar.gz")
-sha256sums=('bcb59cdb431ccee9775e383222e8659391bbca10f2dbecef79321fadd41e0813')
+source=("$url/releases/download/v0.21-touch-drag.6/$pkgname-$pkgver.tar.gz")
+sha256sums=('00a139e403a29c5cd4ca571f47841c1ed70959119456a71cff946730b9ffbab9')
 options=('!debug')
 
 build() {
