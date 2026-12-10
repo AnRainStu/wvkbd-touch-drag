@@ -4,6 +4,8 @@
 #include <stdint.h>
 
 #define DRAG_HANDLE_HEIGHT 28
+#define DEFAULT_BG_ALPHA 217
+#define DEFAULT_CORNER_RADIUS 20
 
 /* Margins are logical pixels within the layer-shell usable area. */
 static inline int32_t

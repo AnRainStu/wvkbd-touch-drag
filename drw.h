@@ -33,7 +33,8 @@ struct drwsurf {
 };
 struct kbd;
 
-void drwsurf_resize(struct drwsurf *ds, uint32_t w, uint32_t h, double s);
+void drwsurf_resize(struct drwsurf *ds, uint32_t w, uint32_t h, double s, int radius);
+void drw_clip_panel(cairo_t *cairo, uint32_t w, uint32_t h, int radius);
 void drwsurf_attach(struct drwsurf *ds);
 
 typedef union {

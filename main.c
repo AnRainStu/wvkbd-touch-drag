@@ -338,6 +338,10 @@ wl_touch_down(void *data, struct wl_touch *wl_touch, uint32_t serial,
     kbd_unpress_key(&keyboard, time);
 
     if (touch_y >= 0 && touch_y < (int32_t)keyboard.handle_height) {
+        if (kbd_on_hide_button(&keyboard, touch_x, touch_y)) {
+            keyboard.dismiss = true;
+            return;
+        }
         dragging = true;
         drag_x = touch_x;
         drag_y = touch_y;
@@ -481,6 +485,8 @@ wl_pointer_button(void *data, struct wl_pointer *wl_pointer, uint32_t serial,
 
     if (cur_press && cur_y < (int)keyboard.handle_height) {
         cur_press = false;
+        if (button == BTN_LEFT && kbd_on_hide_button(&keyboard, cur_x, cur_y))
+            keyboard.dismiss = true;
         return;
     }
 
@@ -836,8 +842,8 @@ usage(char *argv0)
     fprintf(stderr, "  --dock [left|right|full] - Dock keyboard to left or right edge\n");
     fprintf(stderr, "  --ratio [0.3-1.0]        - Screen width ratio for docked keyboard\n");
     fprintf(stderr, "  --width [pixels]         - Custom fixed width in pixels\n");
-    fprintf(stderr, "  --corner-radius [pixels] - Corner radius of keyboard window\n");
-    fprintf(stderr, "  --bg-alpha [0-255]       - Independent opacity for keyboard baseplate\n");
+    fprintf(stderr, "  --corner-radius [pixels] - Outer radius (default %d, 0 for square)\n", DEFAULT_CORNER_RADIUS);
+    fprintf(stderr, "  --bg-alpha [0-255]       - Background opacity (default %d)\n", DEFAULT_BG_ALPHA);
     fprintf(stderr, "  --double-space-period    - Double tap space to insert period and space\n");
     fprintf(stderr, "  --non-exclusive    - Allow the keyboard to overlap "
                     "windows. Do not request an exclusive zone from the "
@@ -970,6 +976,19 @@ pipewarn()
     fprintf(stderr, "wvkbd: cannot pipe data out.\n");
 }
 
+static unsigned
+parse_appearance_option(const char *option, const char *value, long max)
+{
+    char *end;
+    errno = 0;
+    long number = strtol(value, &end, 10);
+    if (errno || end == value || *end || number < 0 || number > max) {
+        fprintf(stderr, "%s requires an integer from 0 to %ld\n", option, max);
+        exit(1);
+    }
+    return number;
+}
+
 void
 set_kbd_colors(uint8_t *bgra, char *hex)
 {
@@ -1032,12 +1051,14 @@ main(int argc, char **argv)
     keyboard.layers = (enum layout_id *)&layers;
     keyboard.landscape_layers = (enum layout_id *)&landscape_layers;
     keyboard.schemes = schemes;
+    for (size_t i = 0; i < countof(schemes); i++)
+        schemes[i].bg.bgra[3] = DEFAULT_BG_ALPHA;
     keyboard.landscape = true;
     keyboard.layer_index = 0;
     keyboard.preferred_scale = 1;
     keyboard.preferred_fractional_scale = 0;
     keyboard.exclusive = true;
-    keyboard.corner_radius = 0;
+    keyboard.corner_radius = DEFAULT_CORNER_RADIUS;
     keyboard.show_popup = true;
     keyboard.show_highlight = true;
 
@@ -1088,7 +1109,7 @@ main(int argc, char **argv)
                 usage(argv[0]);
                 exit(1);
             }
-            bg_alpha = atoi(argv[++i]);
+            bg_alpha = parse_appearance_option("--bg-alpha", argv[++i], 255);
             bg_alpha_defined = true;
         } else if ((!strcmp(argv[i], "-fg")) || (!strcmp(argv[i], "--fg"))) {
             if (i >= argc - 1) {
@@ -1266,7 +1287,7 @@ main(int argc, char **argv)
                 usage(argv[0]);
                 exit(1);
             }
-            corner_radius = atoi(argv[++i]);
+            corner_radius = parse_appearance_option("--corner-radius", argv[++i], INT32_MAX);
         } else if (!strcmp(argv[i], "--width")) {
             if (i >= argc - 1) {
                 usage(argv[0]);
@@ -1292,8 +1313,6 @@ main(int argc, char **argv)
         keyboard.corner_radius = corner_radius;
     } else if (dock_mode != DOCK_FULL) {
         keyboard.corner_radius = 16;
-    } else {
-        keyboard.corner_radius = 0;
     }
 
     if (alpha_defined) {

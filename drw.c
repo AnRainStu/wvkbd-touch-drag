@@ -56,7 +56,7 @@ void drwsurf_damage(struct drwsurf *ds, uint32_t x, uint32_t y, uint32_t w, uint
 }
 
 void
-drwsurf_resize(struct drwsurf *ds, uint32_t w, uint32_t h, double s)
+drwsurf_resize(struct drwsurf *ds, uint32_t w, uint32_t h, double s, int radius)
 {
     ds->scale = s;
     ds->width = ceil(w * s);
@@ -73,6 +73,10 @@ drwsurf_resize(struct drwsurf *ds, uint32_t w, uint32_t h, double s)
 
     setup_buffer(ds, ds->back_buffer);
     setup_buffer(ds, ds->display_buffer);
+    if (radius > 0) {
+        drw_clip_panel(ds->back_buffer->cairo, w, h, radius);
+        drw_clip_panel(ds->display_buffer->cairo, w, h, radius);
+    }
 }
 
 void
@@ -80,6 +84,8 @@ drwsurf_backport(struct drwsurf *ds)
 {
     cairo_save(ds->back_buffer->cairo);
 
+    /* The displayed pixels already include the antialiased corner mask. */
+    cairo_reset_clip(ds->back_buffer->cairo);
     cairo_scale(ds->back_buffer->cairo, 1/ds->scale, 1/ds->scale);
     cairo_set_operator(ds->back_buffer->cairo, CAIRO_OPERATOR_SOURCE);
 
@@ -164,11 +170,39 @@ drw_do_clear(struct drwsurf *ds, uint32_t x, uint32_t y, uint32_t w, uint32_t h)
 
     cairo_save(d->cairo);
 
+    cairo_reset_clip(d->cairo);
     cairo_set_operator(d->cairo, CAIRO_OPERATOR_CLEAR);
     cairo_rectangle(d->cairo, x, y, w, h);
     cairo_fill(d->cairo);
 
     cairo_restore(d->cairo);
+}
+
+static void
+rectangle_path(cairo_t *cairo, uint32_t x, uint32_t y, uint32_t w, uint32_t h,
+               int rounding)
+{
+    double radius = fmin(rounding, fmin(w, h) / 2);
+    if (radius <= 0) {
+        cairo_rectangle(cairo, x, y, w, h);
+        return;
+    }
+    cairo_new_sub_path(cairo);
+    cairo_arc(cairo, x + w - radius, y + radius, radius, -M_PI / 2, 0);
+    cairo_arc(cairo, x + w - radius, y + h - radius, radius, 0, M_PI / 2);
+    cairo_arc(cairo, x + radius, y + h - radius, radius, M_PI / 2, M_PI);
+    cairo_arc(cairo, x + radius, y + radius, radius, M_PI, 3 * M_PI / 2);
+    cairo_close_path(cairo);
+}
+
+void
+drw_clip_panel(cairo_t *cairo, uint32_t w, uint32_t h, int radius)
+{
+    cairo_antialias_t previous = cairo_get_antialias(cairo);
+    cairo_set_antialias(cairo, CAIRO_ANTIALIAS_DEFAULT);
+    rectangle_path(cairo, 0, 0, w, h, radius);
+    cairo_clip(cairo);
+    cairo_set_antialias(cairo, previous);
 }
 
 void
@@ -181,42 +215,13 @@ drw_do_rectangle(struct drwsurf *ds, Color color, uint32_t x, uint32_t y,
 
     cairo_save(d->cairo);
 
-    if (over) {
-        cairo_set_operator(d->cairo, CAIRO_OPERATOR_OVER);
-    } else {
-        cairo_set_operator(d->cairo, CAIRO_OPERATOR_SOURCE);
-    }
-
-    if (rounding > 0) {
-        double radius = rounding / 1.0;
-        double degrees = M_PI / 180.0;
-
-        cairo_new_sub_path (d->cairo);
-        cairo_arc (d->cairo, x + w - radius, y + radius, radius, -90 * degrees, 0 * degrees);
-        cairo_arc (d->cairo, x + w - radius, y + h - radius, radius, 0 * degrees, 90 * degrees);
-        cairo_arc (d->cairo, x + radius, y + h - radius, radius, 90 * degrees, 180 * degrees);
-        cairo_arc (d->cairo, x + radius, y + radius, radius, 180 * degrees, 270 * degrees);
-        cairo_close_path (d->cairo);
-
-        cairo_set_source_rgba(
-          d->cairo, color.bgra[2] / (double)255, color.bgra[1] / (double)255, 
-          color.bgra[0] / (double)255, color.bgra[3] / (double)255);
-        cairo_fill (d->cairo);
-        cairo_set_source_rgba(d->cairo, 0, 0, 0, 0.9);
-        cairo_set_line_width(d->cairo, 1.0);
-        cairo_stroke(d->cairo);
-
-        cairo_restore(d->cairo);
-    }
-    else {
-        cairo_rectangle(d->cairo, x, y, w, h);
-        cairo_set_source_rgba(
-            d->cairo, color.bgra[2] / (double)255, color.bgra[1] / (double)255,
-            color.bgra[0] / (double)255, color.bgra[3] / (double)255);
-        cairo_fill(d->cairo);
-
-        cairo_restore(d->cairo);
-    }
+    cairo_set_operator(d->cairo, over ? CAIRO_OPERATOR_OVER : CAIRO_OPERATOR_SOURCE);
+    rectangle_path(d->cairo, x, y, w, h, rounding);
+    cairo_set_source_rgba(
+        d->cairo, color.bgra[2] / (double)255, color.bgra[1] / (double)255,
+        color.bgra[0] / (double)255, color.bgra[3] / (double)255);
+    cairo_fill(d->cairo);
+    cairo_restore(d->cairo);
 }
 
 void

@@ -248,6 +248,18 @@ kbd_get_row_length(struct key *k)
     return l;
 }
 
+static uint32_t
+hide_button_width(const struct kbd *kb)
+{
+    return kb->w < 222 ? kb->w / 3 : 74;
+}
+
+bool
+kbd_on_hide_button(const struct kbd *kb, uint32_t x, uint32_t y)
+{
+    return y < kb->handle_height && x < kb->w && x >= kb->w - hide_button_width(kb);
+}
+
 struct key *
 kbd_get_key(struct kbd *kb, uint32_t x, uint32_t y)
 {
@@ -727,17 +739,22 @@ kbd_draw_layout(struct kbd *kb)
     if (kb->debug)
         fprintf(stderr, "Draw layout\n");
 
-    if (kb->corner_radius > 0) {
+    if (kb->corner_radius > 0)
         drw_do_clear(d, 0, 0, kb->w, kb->h);
-        drw_fill_rectangle(d, kb->schemes[0].bg, 0, 0, kb->w, kb->h, kb->corner_radius);
-    } else {
-        drw_fill_rectangle(d, kb->schemes[0].bg, 0, 0, kb->w, kb->h, 0);
-    }
+    drw_fill_rectangle(d, kb->schemes[0].bg, 0, 0, kb->w, kb->h, 0);
 
-    uint32_t grip_width = kb->w < 80 ? kb->w : 80;
+    uint32_t button_width = hide_button_width(kb);
+    uint32_t grip_width = kb->w - 2 * button_width;
+    if (grip_width > 80)
+        grip_width = 80;
     if (kb->handle_height >= 8)
         drw_fill_rectangle(d, kb->schemes[1].text, (kb->w - grip_width) / 2,
                            (kb->handle_height - 4) / 2, grip_width, 4, 2);
+    if (kb->handle_height > 2 * KBD_KEY_BORDER && button_width > 2 * KBD_KEY_BORDER) {
+        struct key button = {"Hide", "Hide", 0, Dismiss, .scheme = 1,
+            .x = kb->w - button_width, .w = button_width, .h = kb->handle_height};
+        kbd_draw_key(kb, &button, None);
+    }
 
     while (next_key->type != Last) {
         if ((next_key->type == Pad) || (next_key->type == EndRow)) {
@@ -760,8 +777,14 @@ kbd_resize(struct kbd *kb, struct layout *layouts, uint8_t layoutcount)
     fprintf(stderr, "Resize %dx%d %f, %d layouts\n", kb->w, kb->h, kb->scale,
             layoutcount);
 
-    drwsurf_resize(kb->surf, kb->w, kb->h, kb->scale);
-    drwsurf_resize(kb->popup_surf, kb->w, kb->h * 2, kb->scale);
+    int radius = kb->corner_radius;
+    /* Keep the header control inside the curve, even on narrow displays. */
+    if (radius > (int)kb->handle_height)
+        radius = kb->handle_height;
+    if (radius > (int)(kb->w / 4))
+        radius = kb->w / 4;
+    drwsurf_resize(kb->surf, kb->w, kb->h, kb->scale, radius);
+    drwsurf_resize(kb->popup_surf, kb->w, kb->h * 2, kb->scale, 0);
     for (int i = 0; i < layoutcount; i++) {
         if (kb->debug) {
             if (layouts[i].name)

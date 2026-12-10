@@ -6,18 +6,21 @@ Based on [wvkbd 0.21, commit `4ae7824`](https://github.com/jjsullivan5196/wvkbd/
 The default is a six-row **75% compact** layout, using the upstream `deskintl`
 keymap and input engine. It has a touch-only grip above the keys, a centered
 initial position 28 logical pixels above the bottom of the usable area, and a
-`⌄` key to close the keyboard. The default layer is `overlay`, the exclusive
-zone is zero, and keyboard interactivity is `none`. The grip sends no keys.
+**Hide** button at the right of the top bar. It closes the keyboard from any
+layout, including symbol pages, and the next launch in the same session restores
+the last dragged position. The bottom-row `⌄` remains available. The default
+layer is `overlay`, the exclusive zone is zero, and keyboard interactivity is
+`none`. The grip sends no keys.
 
 ### Using it on an ARM64 tablet
 
-Download `wvkbd-touch-drag-0.21-2-aarch64.pkg.tar.zst` and `SHA256SUMS` from
-[v0.21-touch-drag.2](https://github.com/AnRainStu/wvkbd-touch-drag/releases/tag/v0.21-touch-drag.2).
+Download `wvkbd-touch-drag-0.21-3-aarch64.pkg.tar.zst` and `SHA256SUMS` from
+[v0.21-touch-drag.3](https://github.com/AnRainStu/wvkbd-touch-drag/releases/tag/v0.21-touch-drag.3).
 On Arch Linux ARM (`uname -m` reports `aarch64`), verify and install:
 
 ```sh
-grep '  wvkbd-touch-drag-0.21-2-aarch64.pkg.tar.zst$' SHA256SUMS | sha256sum -c - &&
-  sudo pacman -U ./wvkbd-touch-drag-0.21-2-aarch64.pkg.tar.zst
+grep '  wvkbd-touch-drag-0.21-3-aarch64.pkg.tar.zst$' SHA256SUMS | sha256sum -c - &&
+  sudo pacman -U ./wvkbd-touch-drag-0.21-3-aarch64.pkg.tar.zst
 ```
 
 After a successful install, launch it from the niri desktop:
@@ -31,8 +34,9 @@ on-screen keyboard. The release has SHA-256 checksums and no package signature;
 leave your pacman policy in place. The package owns only its two named commands
 and license files. It neither conflicts with nor provides/replaces upstream
 `wvkbd` because it does not install any of its paths. It does not migrate a
-manual installation. In an existing desktop launcher, use the absolute new
-command above and remove old `-l simple,special` and `-H 248` / `-L 248` flags.
+manual installation. Installing 0.21-3 upgrades 0.21-2 in place. In an existing
+desktop launcher, use the absolute command above and remove old `simple,special`
+layer selections, `-H 248` / `-L 248`, and old appearance overrides.
 Leave any login launcher pointed at its existing executable.
 
 For the original desktop layout or the compact mobile layout:
@@ -67,11 +71,24 @@ hit height is `floor(400 / 6) = 66`, plus a separate 28-pixel grip above
 the rows. On shorter outputs the keyboard is capped at half the usable
 height; avoid reusing the mobile height. Use `--width` to widen it if needed.
 
+### Appearance and touch controls
+
+- `--bg-alpha 217` is the default (217/255 ≈ 85% opacity). This changes the
+  surface behind and between the keys; keycaps and text are opaque by default.
+  Use `--bg-alpha 255` for an opaque background. An explicit `--alpha` also
+  changes keycap opacity; use `--bg-alpha` to adjust only the background.
+- `--corner-radius 20` is the default outer radius in logical pixels. Use
+  `--corner-radius 0` for square corners. The effective radius is limited by
+  the header height and window size. The visual corners are transparent; the
+  layer-shell input area is still rectangular.
+- **Hide** has a separate 74×28 logical-pixel touch target at 2048×1280. It is
+  outside the six key rows. Drag from the rest of the top bar.
+
 1. Focus a text field. Touch the top grip, move up and sideways, then let go.
    The keyboard should follow the finger, stay where released, and leave the
    text field focused and the application window the same size. The grip
    should produce no characters. Drag to an edge to check the clamp.
-2. Tap `⌄` and launch the same command again in the same desktop session.
+2. Tap **Hide** and launch the same command again in the same desktop session.
    Confirm it reopens at the dragged position, then drag it again.
 3. Type letters, use Shift and the symbol layer, then test a Rime conversion
    in the same field. After a second close/reopen, check ordinary typing is
@@ -100,11 +117,10 @@ the bounds; there is no cross-output drag.
 
 **Verification:** the ARM64 package was built and installed with ARM64
 `makepkg` and `pacman -U` in an isolated Arch Linux ARM userland on x86-64.
-Its six-row geometry, key hit areas, and installed dependencies were checked.
-With synthetic touch in nested niri, the installed build emitted the expected
-virtual-keyboard press/release codes for Esc, F1–F12, Tab, the number row,
-arrows and navigation, Ctrl/Alt chords, Ctrl+Space and sample `Sym` keys.
-Dragging updated the margins; closing and relaunching restored those margins.
+The six-row geometry and all 86 key centers were checked. ARGB render checks
+at 1× and 2× covered opacity, the header control, and clear outer corners.
+With synthetic touch in nested niri, **Hide** closed the layer and relaunching
+restored the dragged margins.
 Physical touch, scaling and Fcitx5/Rime behavior remain to be tested on-device.
 
 ### Rebuilding
