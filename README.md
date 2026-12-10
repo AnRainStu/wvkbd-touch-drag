@@ -3,34 +3,69 @@
 ## Touch-drag branch for niri
 
 Based on [wvkbd 0.21, commit `4ae7824`](https://github.com/jjsullivan5196/wvkbd/tree/4ae78249f39e1c9ce67a939d338aab2ad1e3d919).
-The `mobintl` keyboard keeps the upstream keys and layouts. This branch adds a
-touch-only grip above the keys, a centered initial position 28 logical pixels
-above the bottom of the usable area, and a `⌄` key in `simple` and `special`
-that closes the keyboard so the desktop launcher can reopen it. The default
-layer is `overlay`, the exclusive zone is zero, and keyboard interactivity is
-`none`. The grip does not send key events.
+The default is a six-row **75% compact** layout, using the upstream `deskintl`
+keymap and input engine. It has a touch-only grip above the keys, a centered
+initial position 28 logical pixels above the bottom of the usable area, and a
+`⌄` key to close the keyboard. The default layer is `overlay`, the exclusive
+zone is zero, and keyboard interactivity is `none`. The grip sends no keys.
 
 ### Using it on an ARM64 tablet
 
-Download `wvkbd-touch-drag-aarch64` and `SHA256SUMS` from the
-[release](https://github.com/AnRainStu/wvkbd-touch-drag/releases/latest). To verify
-just the binary, run `grep '  wvkbd-touch-drag-aarch64$' SHA256SUMS | sha256sum -c -`.
-From a terminal in the niri desktop session, check `uname -m` reports `aarch64`,
-then install alongside any existing keyboard:
+Download `wvkbd-touch-drag-0.21-2-aarch64.pkg.tar.zst` and `SHA256SUMS` from
+[v0.21-touch-drag.2](https://github.com/AnRainStu/wvkbd-touch-drag/releases/tag/v0.21-touch-drag.2).
+On Arch Linux ARM (`uname -m` reports `aarch64`), verify and install:
 
 ```sh
-install -Dm755 wvkbd-touch-drag-aarch64 "$HOME/.local/bin/wvkbd-touch-drag"
-ldd "$HOME/.local/bin/wvkbd-touch-drag"
-"$HOME/.local/bin/wvkbd-touch-drag" -H 248 -L 248 -l simple,special \
-  --landscape-layers simple,special --width 960 --corner-radius 20 -R 8 \
-  --fn 'Sans 17' --no-popup
+grep '  wvkbd-touch-drag-0.21-2-aarch64.pkg.tar.zst$' SHA256SUMS | sha256sum -c - &&
+  sudo pacman -U ./wvkbd-touch-drag-0.21-2-aarch64.pkg.tar.zst
 ```
 
-Check that `ldd` shows no `not found` lines before launching. Close any running
-on-screen keyboard first. Omit `--auto` when using Fcitx5/Rime. To keep the
-existing desktop menu entry, point its **desktop-only** launcher at the new
-binary and keep its arguments; a user-local installation does not replace
-any login or system executable.
+After a successful install, launch it from the niri desktop:
+
+```sh
+/usr/bin/wvkbd-touch-drag -H 400 -L 400 --no-popup
+```
+
+Run the final command in the **niri desktop** after closing any other active
+on-screen keyboard. The release has SHA-256 checksums and no package signature;
+leave your pacman policy in place. The package owns only its two named commands
+and license files. It neither conflicts with nor provides/replaces upstream
+`wvkbd` because it does not install any of its paths. It does not migrate a
+manual installation. In an existing desktop launcher, use the absolute new
+command above and remove old `-l simple,special` and `-H 248` / `-L 248` flags.
+Leave any login launcher pointed at its existing executable.
+
+For the original desktop layout or the compact mobile layout:
+
+```sh
+/usr/bin/wvkbd-touch-drag -l full,special --landscape-layers full,special
+/usr/bin/wvkbd-touch-drag-mobile -l simple,special --landscape-layers simple,special
+```
+
+### 75% key coverage and sizing
+
+| Row | Keys | Count | Minimum hit width at 2048×1280 |
+| --- | --- | ---: | ---: |
+| F | Esc, F1–F12 · Ins, Home, PgUp | 16 | 87 |
+| Number | `` ` ``, 1–0, `-`, `=`, Backspace · Del, End, PgDn | 17 | 87 |
+| Q | Tab, Q–P, `[`, `]`, `\` | 14 | 87 |
+| A | Caps, A–L, `;`, `'`, Enter | 13 | 87 |
+| Z | Shift, Z–M, `,`, `.`, `/`, Shift · ↑ | 13 | 87 |
+| Bottom | Ctrl, Super, Alt, Space, AltGr, Ctrl, IME, Compose, Sym, ⌄ · ← ↓ → | 13 | 87 |
+
+`IME` sends **Ctrl+Space**. Set Fcitx5's trigger to that shortcut if it was
+customized, and omit `--auto` so Fcitx5/Rime can keep its input-method connection.
+`Sym` opens shifted punctuation and the upstream math, punctuation and bracket
+pages; `Abc` returns to the main layout. Shift/AltGr and upstream Compose
+remain available. The main layout has no separate numeric keypad.
+
+Keep the default `-H 400 -L 400` on a 2048×1280 logical output. The keyboard
+is `floor(2048 × 0.78) = 1597` logical pixels wide by default. Each main row
+spans 18.25 units; the narrowest key is one unit, or at least
+`floor(1597 / 18.25) = 87` logical pixels. At 400 pixels for six rows the
+hit height is `floor(400 / 6) = 66`, plus a separate 28-pixel grip above
+the rows. On shorter outputs the keyboard is capped at half the usable
+height; avoid reusing the mobile height. Use `--width` to widen it if needed.
 
 1. Focus a text field. Touch the top grip, move up and sideways, then let go.
    The keyboard should follow the finger, stay where released, and leave the
@@ -63,35 +98,40 @@ Dragging is single-finger, touch-only, and within the initial output's usable
 area. Reopen after rotating the output or changing its usable area to refresh
 the bounds; there is no cross-output drag.
 
-**Verification:** clean upstream patch application, native margin arithmetic
-self-check, and AArch64 ELF cross-build were checked. Touch, focus, reopen and
-Fcitx5/Rime behavior for this build have not been tested on the tablet.
+**Verification:** the ARM64 package was built and installed with ARM64
+`makepkg` and `pacman -U` in an isolated Arch Linux ARM userland on x86-64.
+Its six-row geometry, key hit areas, and installed dependencies were checked.
+With synthetic touch in nested niri, the installed build emitted the expected
+virtual-keyboard press/release codes for Esc, F1–F12, Tab, the number row,
+arrows and navigation, Ctrl/Alt chords, Ctrl+Space and sample `Sym` keys.
+Dragging updated the margins; closing and relaunching restored those margins.
+Physical touch, scaling and Fcitx5/Rime behavior remain to be tested on-device.
 
 ### Rebuilding
 
-On Arch Linux ARM, use a C compiler, `make`, `pkgconf`, `wayland` (including
-`wayland-scanner`), `libxkbcommon`, `pango`, and `cairo`. From the branch source:
+On Arch Linux ARM, run `PKGEXT=.pkg.tar.zst makepkg -s` from the directory
+containing `PKGBUILD`, with `base-devel` installed. The recipe fetches a
+checksummed source tarball from this release, builds `deskintl` and `mobintl`
+and runs the geometry and margin checks. To build directly from the source:
 
 ```sh
-make wvkbd-mobintl
-cc -Wall -Wextra -Werror tests/drag.c -o /tmp/wvkbd-drag-check
-/tmp/wvkbd-drag-check
+make LAYOUT=deskintl wvkbd-deskintl check
+make LAYOUT=mobintl wvkbd-mobintl
 ```
 
-Alternatively, unpack the release's `wvkbd-0.21-upstream.tar.gz` and apply
-`patch -p1 < /absolute/path/to/wvkbd-touch-drag.patch` from the unpacked source
-directory. The patch includes the full source delta from the upstream commit.
+The release also contains the unmodified upstream tarball and the full
+patch from wvkbd 0.21. Apply it with `patch -p1` in the unpacked tree.
 
 For a cross-build, use host Clang, LLD, LLVM tools, `make`, `pkgconf`, and
 `wayland-scanner`. Set `R` to an absolute Arch Linux ARM sysroot with glibc and
 GCC runtime/linker files, plus the headers, shared libraries, and `.pc` files
-for the dependencies above. Run in the patched source tree:
+for Wayland, xkbcommon and Pango/Cairo. Run in the patched source tree:
 
 ```sh
 export PKG_CONFIG_SYSROOT_DIR="$R"
 export PKG_CONFIG_LIBDIR="$R/usr/lib/pkgconfig:$R/usr/share/pkgconfig"
-make CC="clang --target=aarch64-linux-gnu --sysroot=$R -fuse-ld=lld -rtlib=libgcc -B$R/usr/lib -L$R/usr/lib -Wl,-rpath-link,$R/usr/lib" wvkbd-mobintl
-llvm-strip --strip-debug -o wvkbd-touch-drag-aarch64 wvkbd-mobintl
+make LAYOUT=deskintl CC="clang --target=aarch64-linux-gnu --sysroot=$R -fuse-ld=lld -rtlib=libgcc -B$R/usr/lib -L$R/usr/lib -Wl,-rpath-link,$R/usr/lib" wvkbd-deskintl
+llvm-strip --strip-debug -o wvkbd-touch-drag-aarch64 wvkbd-deskintl
 ```
 
 The upstream documentation follows.
