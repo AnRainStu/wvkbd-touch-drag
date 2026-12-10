@@ -34,15 +34,15 @@ struct clr_scheme schemes[] = {
 
 /* layers is an ordered list of layouts, used to cycle through */
 static enum layout_id layers[] = {
-  Full, // First layout is the default layout on startup
-  Special,
+  Compact75, // First layout is the default layout on startup
+  Symbols75,
   NumLayouts // signals the last item, may not be omitted
 };
 
 /* layers is an ordered list of layouts, used to cycle through */
 static enum layout_id landscape_layers[] = {
-  Full, // First layout is the default layout on startup
-  Special,
+  Compact75, // First layout is the default layout on startup
+  Symbols75,
   NumLayouts // signals the last item, may not be omitted
 };
 

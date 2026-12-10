@@ -51,11 +51,13 @@ enum layout_id {
 	ComposeCyrChe,
 	ComposeCyrG,
 	ComposeCyrK,
+	Compact75,
+	Symbols75,
 	Index,
 	NumLayouts,
 };
 
-static struct key keys_full[], keys_special[], keys_cyrillic[],
+static struct key keys_full[], keys_special[], keys_cyrillic[], keys_75[], keys_symbols_75[],
   keys_compose_a[],
   keys_compose_e[], keys_compose_y[], keys_compose_u[], keys_compose_i[],
   keys_compose_o[], keys_compose_w[], keys_compose_r[], keys_compose_t[],
@@ -114,8 +116,12 @@ static struct layout layouts[NumLayouts] = {
   [ComposeCyrG] = {keys_compose_cyr_g, "cyrillic"},
   [ComposeCyrK] = {keys_compose_cyr_k, "cyrillic"},
 
+  [Compact75] = {keys_75, "latin", "75", true},
+  [Symbols75] = {keys_symbols_75, "latin", "symbols", false},
   [Index] = {keys_index,"latin","index", false},
 };
+
+#include "layout.75.h"
 
 /* key layouts
  *
@@ -235,6 +241,7 @@ static struct key keys_full[] = {
   {"←", "←", 1.0, Code, KEY_LEFT, .scheme = 1},
   {"↓", "↓", 1.0, Code, KEY_DOWN, .scheme = 1},
   {"→", "→", 1.0, Code, KEY_RIGHT, .scheme = 1},
+  {"⌄", "⌄", 1.0, Dismiss, .scheme = 1},
   /* end of layout */
   {"", "", 0.0, Last},
 };
@@ -271,6 +278,7 @@ static struct key keys_special[] = {
   {"Home", "Home", 1.0, Code, KEY_HOME, .scheme = 1},
   {"PgDn", "PgDn", 1.0, Code, KEY_PAGEDOWN, .scheme = 1},
   {"End", "End", 1.0, Code, KEY_END, .scheme = 1},
+  {"⌄", "⌄", 1.0, Dismiss, .scheme = 1},
   /* end of layout */
   {"", "", 0.0, Last},
 };

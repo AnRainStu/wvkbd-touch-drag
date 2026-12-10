@@ -51,6 +51,14 @@ $(OBJECTS): $(HDRS) $(WVKBD_HEADERS)
 wvkbd-${LAYOUT}: $(BUILDDIR)/config.h $(OBJECTS) layout.${LAYOUT}.h
 	$(CC) -o wvkbd-${LAYOUT} $(OBJECTS) $(LDFLAGS)
 
+ifeq ($(LAYOUT),deskintl)
+check: $(BUILDDIR)/layout75-test
+	./$(BUILDDIR)/layout75-test
+
+$(BUILDDIR)/layout75-test: tests/layout75.c $(OBJECTS) $(WVKBD_HEADERS)
+	$(CC) -I $(CURDIR) $(CFLAGS) -o $@ $< $(filter-out $(BUILDDIR)/./main.o,$(OBJECTS)) $(LDFLAGS)
+endif
+
 clean:
 	rm -rf "$(BUILDDIR)" wvkbd-$(LAYOUT)
 

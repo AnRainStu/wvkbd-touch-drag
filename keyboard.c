@@ -308,6 +308,8 @@ kbd_unpress_key(struct kbd *kb, uint32_t time)
     bool unlatch_shift, unlatch_ctrl, unlatch_alt, unlatch_super, unlatch_altgr, unlatch_tab;
     unlatch_shift = unlatch_ctrl = unlatch_alt = unlatch_super = unlatch_altgr = unlatch_tab = false;
     if (kb->last_press) {
+        uint32_t forced_mods = kb->last_press->type == Code ? kb->last_press->code_mod : 0;
+        uint32_t added_mods = forced_mods & ~kb->mods;
         unlatch_shift = (kb->mods & Shift) == Shift;
         unlatch_ctrl = (kb->mods & Ctrl) == Ctrl;
         unlatch_alt = (kb->mods & Alt) == Alt;
@@ -357,7 +359,11 @@ kbd_unpress_key(struct kbd *kb, uint32_t time)
             zwp_virtual_keyboard_v1_key_mods(kb->vkbd, time, AltGr, WL_KEYBOARD_KEY_STATE_RELEASED);
         }
 
-        if (unlatch_shift||unlatch_ctrl||unlatch_alt||unlatch_super||unlatch_altgr||unlatch_tab) {
+        if (added_mods)
+            zwp_virtual_keyboard_v1_key_mods(kb->vkbd, time, added_mods,
+                                             WL_KEYBOARD_KEY_STATE_RELEASED);
+        if (forced_mods || unlatch_shift || unlatch_ctrl || unlatch_alt ||
+            unlatch_super || unlatch_altgr || unlatch_tab) {
             zwp_virtual_keyboard_v1_modifiers(kb->vkbd, kb->mods, 0, 0, 0);
         }
 
@@ -452,7 +458,8 @@ kbd_press_key(struct kbd *kb, struct key *k, uint32_t time)
     switch (k->type) {
     case Code:
         if (k->code_mod) {
-            zwp_virtual_keyboard_v1_key_mods(kb->vkbd, time, k->code_mod, WL_KEYBOARD_KEY_STATE_PRESSED);
+            zwp_virtual_keyboard_v1_key_mods(kb->vkbd, time, k->code_mod & ~kb->mods,
+                                             WL_KEYBOARD_KEY_STATE_PRESSED);
             if (k->reset_mod) {
                 zwp_virtual_keyboard_v1_modifiers(kb->vkbd, k->code_mod, 0, 0,
                                                   0);
