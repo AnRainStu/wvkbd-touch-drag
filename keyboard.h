@@ -107,7 +107,7 @@ struct kbd {
 	bool print_intersect;
 	uint32_t w, h;
 	uint32_t handle_height;
-	uint32_t resize_gutter;
+	bool resizable, dms_available;
 	int corner_radius;
 	double scale;
 	double preferred_scale, preferred_fractional_scale;
@@ -147,6 +147,8 @@ void kbd_init(struct kbd *kb, struct layout *layouts,
 void kbd_init_layout(struct layout *l, uint32_t width, uint32_t height, uint32_t top);
 bool kbd_on_hide_button(const struct kbd *kb, uint32_t x, uint32_t y);
 bool kbd_on_resize_handle(const struct kbd *kb, uint32_t x, uint32_t y);
+bool kbd_on_dms_button(const struct kbd *kb, uint32_t x, uint32_t y);
+void kbd_draw_header(struct kbd *kb);
 struct key *kbd_get_key(struct kbd *kb, uint32_t x, uint32_t y);
 size_t kbd_get_layer_index(struct kbd *kb, struct layout *l);
 void kbd_unpress_key(struct kbd *kb, uint32_t time);

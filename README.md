@@ -15,13 +15,13 @@ layer is `overlay`, the exclusive zone is zero, and keyboard interactivity is
 
 ### Using it on an ARM64 tablet
 
-Download `wvkbd-touch-drag-0.21-6-aarch64.pkg.tar.zst` and `SHA256SUMS` from
-[v0.21-touch-drag.6](https://github.com/AnRainStu/wvkbd-touch-drag/releases/tag/v0.21-touch-drag.6).
+Download `wvkbd-touch-drag-0.21-7-aarch64.pkg.tar.zst` and `SHA256SUMS` from
+[v0.21-touch-drag.7](https://github.com/AnRainStu/wvkbd-touch-drag/releases/tag/v0.21-touch-drag.7).
 On Arch Linux ARM (`uname -m` reports `aarch64`), verify and install:
 
 ```sh
-grep '  wvkbd-touch-drag-0.21-6-aarch64.pkg.tar.zst$' SHA256SUMS | sha256sum -c - &&
-  sudo pacman -U ./wvkbd-touch-drag-0.21-6-aarch64.pkg.tar.zst
+grep '  wvkbd-touch-drag-0.21-7-aarch64.pkg.tar.zst$' SHA256SUMS | sha256sum -c - &&
+  sudo pacman -U ./wvkbd-touch-drag-0.21-7-aarch64.pkg.tar.zst
 ```
 
 After a successful install, launch it from the niri desktop:
@@ -35,7 +35,7 @@ on-screen keyboard. The release has SHA-256 checksums and no package signature;
 leave your pacman policy in place. The package owns only its two named commands
 and license files. It neither conflicts with nor provides/replaces upstream
 `wvkbd` because it does not install any of its paths. It does not migrate a
-manual installation. Installing 0.21-6 upgrades 0.21-5 in place. In an existing
+manual installation. Installing 0.21-7 upgrades 0.21-6 in place. In an existing
 desktop launcher, use the absolute command above and remove old `simple,special`
 layer selections and fixed size flags such as `-H 540 -L 540` if you want the
 saved touch size to take precedence on the next launch.
@@ -75,37 +75,38 @@ are 162px (2.25u), and Space is 450px (6.25u). Other sizes round fractional
 widths to whole pixels. Six 72px rows give a 432px key area, 20% shorter than
 before and still 12px above the minimum 1u target on a typical output.
 
-| 2048×1280 logical usable output, aspect 1.0 | Whole panel | 1u hit area |
-| --- | ---: | ---: |
-| Default | 1244×480 | 72×72 |
-| Minimum | 1052×408 | 60×60 |
-| Maximum | 1996×762 | 119×119 |
+| 2048×1280 logical usable output, aspect 1.0 | 0.21-6 panel | 0.21-7 panel | 0.21-7 1u |
+| --- | ---: | ---: | ---: |
+| Default | 1244×480 | 1152×480 | 72×72 |
+| Minimum | 1052×408 | 960×408 | 60×60 |
+| Maximum | 1996×762 | 2000×798 | 125×125 |
 
-Panel width is 16 times the rounded 1u width plus the resize gutter (92px
-on typical outputs). Height is six rows plus the header. The size fits the
+Panel width is now 16 times the rounded 1u width. The extra right-side
+strip went from 92px to 0px; normal key spacing is unchanged. Height is six
+rows plus the header. The size fits the
 usable area with 48px horizontal allowance and an initial 28px bottom gap
 on normal outputs. On a smaller output the whole key area scales down, even
 below 60px if necessary. Outputs too small to fit the keys and 44px touch
 controls are reported.
 For example, if 2048×1280 is the physical mode rather than the logical one,
-at scale 1.6667 the approximate 1229×768 logical output fits a 1180×456
-panel with 68×68 keys, without removing any keys.
+at scale 1.6667 the approximate 1229×768 logical output fits the default
+1152×480 panel with 72×72 keys.
 
 ### Resizing and startup priority
 
-Touch the **↘** at lower right and drag in or out with one finger. The panel
-resizes as you drag, preserving the aspect ratio, and saves on release. The handle is in
-its own 92×92 logical target on normal outputs. It does not overlap the
-keys, top grip, or close arrow. Key labels scale with the rows; long labels
-shrink further to fit their keycaps.
+Touch the **↗** just left of the **⌄** arrow. Drag up and right to grow, or
+down and left to shrink. The lower edge stays in place where space permits.
+The panel resizes live, preserves the key aspect ratio, and saves on release.
+Key labels scale with the rows; long labels shrink further to fit their keycaps.
 
 | Option | Default or effect |
 | --- | --- |
 | `--height N` | Requested key-area height for both orientations; default 432px |
 | `-H N` / `-L N` | Set the portrait / landscape key-area height; last applicable height flag wins |
-| `--width N` | Requested whole-panel width, including gutter; when both width and a height are set, the smaller scale wins |
+| `--width N` | Requested whole-panel width; when both width and a height are set, the smaller scale wins |
 | `--key-aspect R` | 1u width ÷ height before pixel rounding; 0.5–2.0, default 1.0 |
 | `--dragbar-height N` | Header height, default 48px, minimum 44px; use `92` for the previous height |
+| `--no-dms-button` | Disable the optional DMS Dock button and its IPC checks |
 | `--bg-alpha N` | Panel background alpha, default 217/255 |
 | `--corner-radius N` | Outer panel radius, default 20px |
 
@@ -130,12 +131,18 @@ the mobile executable keeps its existing layout sizing.
   `--corner-radius 0` for square corners. The effective radius is limited by
   the header height and window size. The visual corners are transparent; the
   layer-shell input area is still rectangular.
-- The default header is 48 logical pixels high, 44px shorter than in 0.21-5.
-  At 2048×1280, the **⌄** target is 48×48 and the adjacent drag area is
-  1196×48. The arrow has no painted keycap. Both touch targets stay at least
-  44×44; on small outputs the header height is capped at a quarter of the
-  usable height (with a 44px floor) and the arrow width at half the panel
-  width. Use `--dragbar-height 92` to restore the previous header.
+- In the 48px header, **DMS**, **↗**, and **⌄** each have a separate 48×48
+  target at the default size. The rest is the drag area: 1008×48 with DMS,
+  or 1056×48 without it. With `--dragbar-height 92`, the DMS target is
+  48×92 and the arrows are 92×92 at the default width. Controls stay at
+  least 44×44; the DMS button is omitted if there isn't room for a drag target.
+- **DMS** toggles the current Dux Modular Shell Dock on tap, updating its
+  enabled setting just like `dms ipc call dock toggle`. The keyboard sends
+  no keystrokes and does not take keyboard focus. The button uses
+  `qs ipc --pid <current-session-ui-pid> call dock toggle` to avoid the DMS
+  CLI's cross-display fallback. A read-only `dock status` must succeed on
+  that instance; the keyboard rechecks every few seconds and hides the
+  button if the endpoint goes away. DMS (`dux-shell` 2.1.2) is optional.
 
 1. Focus a text field. Touch the top grip, move up and sideways, then let go.
    The keyboard should follow the finger, stay where released, and leave the

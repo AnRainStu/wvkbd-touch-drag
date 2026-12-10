@@ -1,3 +1,4 @@
+#define _GNU_SOURCE
 #include "proto/virtual-keyboard-unstable-v1-client-protocol.h"
 #include "proto/wlr-layer-shell-unstable-v1-client-protocol.h"
 #include "proto/xdg-shell-client-protocol.h"
@@ -8,12 +9,14 @@
 #include <fcntl.h>
 #include <math.h>
 #include <linux/input-event-codes.h>
+#include <spawn.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
 #include <sys/file.h>
 #include <sys/mman.h>
 #include <sys/signalfd.h>
+#include <sys/wait.h>
 #include <time.h>
 #include <poll.h>
 #include <unistd.h>
@@ -81,6 +84,10 @@ static uint32_t normal_height, landscape_height;
 static uint32_t dragbar_height = DRAG_HANDLE_HEIGHT;
 static double key_aspect = 1.0;
 static bool resizing, gesture_dirty, gesture_done;
+static bool dms_disabled, dms_touch, dms_armed, dms_click, dms_pending;
+static pid_t dms_pid, dms_child, dms_target;
+static int dms_output = -1;
+static int64_t dms_deadline, dms_next_probe;
 static struct wl_callback *gesture_frame;
 static uint32_t drag_height;
 #ifdef RESIZABLE_ANSI
@@ -391,6 +398,153 @@ save_size(void)
     g_free(dir);
 }
 
+/* dms ipc can fall back to another display. Pin qs IPC to this session instead. */
+static pid_t
+dms_session_pid(void)
+{
+    const char *display_name = getenv("WAYLAND_DISPLAY");
+    const char *runtime = getenv("XDG_RUNTIME_DIR");
+    if (!runtime || !*runtime || getenv("WAYLAND_SOCKET"))
+        return 0;
+    if (!display_name)
+        display_name = "wayland-0";
+    GDir *dir = g_dir_open(runtime, 0, NULL);
+    if (!dir)
+        return 0;
+    const char *name;
+    pid_t pid = 0;
+    /* shortcut: uses DMS 2.1.2 runtime records until it offers strict session IPC. */
+    while (!pid && (name = g_dir_read_name(dir))) {
+        if ((!g_str_has_prefix(name, "dms-") && !g_str_has_prefix(name, "danklinux-")) ||
+            !g_str_has_suffix(name, ".session"))
+            continue;
+        char *path = g_build_filename(runtime, name, NULL);
+        char *value = NULL;
+        if (g_file_get_contents(path, &value, NULL, NULL) &&
+            !strcmp(g_strstrip(value), display_name)) {
+            path[strlen(path) - strlen(".session")] = '\0';
+            char *pid_path = g_strconcat(path, ".pid", NULL);
+            g_free(value);
+            value = NULL;
+            if (g_file_get_contents(pid_path, &value, NULL, NULL)) {
+                char *end;
+                const char *number = g_strstrip(value);
+                long candidate = strtol(number, &end, 10);
+                if (end != number && !*end && candidate > 0 && candidate <= INT32_MAX &&
+                    kill(candidate, 0) == 0)
+                    pid = candidate;
+            }
+            g_free(pid_path);
+        }
+        g_free(value);
+        g_free(path);
+    }
+    g_dir_close(dir);
+    return pid;
+}
+
+static void
+dms_set_available(pid_t pid)
+{
+    dms_pid = pid;
+    bool available = pid != 0;
+    if (keyboard.dms_available == available)
+        return;
+    keyboard.dms_available = available;
+    if (!available)
+        dms_armed = dms_click = dms_pending = false;
+    if (run_display && layer_surface_configured)
+        kbd_draw_header(&keyboard);
+}
+
+static bool
+dms_start(pid_t target, bool activate)
+{
+    int output[2];
+    if (pipe2(output, O_CLOEXEC | O_NONBLOCK) == -1)
+        return false;
+    char pid[16];
+    snprintf(pid, sizeof(pid), "%d", target);
+    char *args[] = {"qs", "ipc", "--pid", pid, "call", "dock",
+                    activate ? "toggle" : "status", NULL};
+    posix_spawn_file_actions_t actions;
+    int error = posix_spawn_file_actions_init(&actions);
+    if (!error) {
+        error = posix_spawn_file_actions_addopen(&actions, STDIN_FILENO, "/dev/null", O_RDONLY, 0);
+        if (!error)
+            error = posix_spawn_file_actions_addopen(&actions, STDERR_FILENO, "/dev/null", O_WRONLY, 0);
+        if (!error)
+            error = posix_spawn_file_actions_adddup2(&actions, output[1], STDOUT_FILENO);
+        if (!error)
+            error = posix_spawnp(&dms_child, args[0], &actions, NULL, args, environ);
+        posix_spawn_file_actions_destroy(&actions);
+    }
+    close(output[1]);
+    if (error) {
+        close(output[0]);
+        return false;
+    }
+    dms_output = output[0];
+    dms_target = target;
+    dms_deadline = monotime() + 1500;
+    return true;
+}
+
+static void
+dms_activate(void)
+{
+    if (dms_child)
+        dms_pending = true;
+    else if (!dms_pid || dms_session_pid() != dms_pid || !dms_start(dms_pid, true))
+        dms_set_available(0);
+}
+
+static int
+dms_update(void)
+{
+    if (dms_disabled)
+        return -1;
+    int64_t now = monotime();
+    if (dms_child) {
+        int status;
+        pid_t result = waitpid(dms_child, &status, WNOHANG);
+        if (!result || (result == -1 && errno == EINTR)) {
+            if (now >= dms_deadline)
+                kill(dms_child, SIGKILL);
+            return 50;
+        }
+        char response[64];
+        ssize_t length = read(dms_output, response, sizeof(response) - 1);
+        close(dms_output);
+        dms_child = 0;
+        bool available = false;
+        if (result > 0 && WIFEXITED(status) && WEXITSTATUS(status) == 0 && length > 0) {
+            response[length] = '\0';
+            g_strstrip(response);
+            available = !strcmp(response, "hidden") || !strcmp(response, "visible") ||
+                        !strcmp(response, "DOCK_SHOW_SUCCESS") ||
+                        !strcmp(response, "DOCK_HIDE_SUCCESS");
+        }
+        dms_set_available(available ? dms_target : 0);
+        if (dms_pending) {
+            dms_pending = false;
+            if (available && layer_surface_configured)
+                dms_activate();
+        }
+        dms_next_probe = now + 3000;
+    }
+    if (!dms_child && layer_surface_configured && now >= dms_next_probe) {
+        pid_t target = dms_session_pid();
+        if (target != dms_pid)
+            dms_set_available(0);
+        if (!target || !dms_start(target, false)) {
+            dms_set_available(0);
+            dms_next_probe = now + 3000;
+        }
+    }
+    return dms_child ? 50 : layer_surface_configured ? (int)(dms_next_probe - now) : -1;
+}
+
 void
 wl_touch_down(void *data, struct wl_touch *wl_touch, uint32_t serial,
               uint32_t time, struct wl_surface *surface, int32_t id,
@@ -408,6 +562,7 @@ wl_touch_down(void *data, struct wl_touch *wl_touch, uint32_t serial,
     touch_active = true;
     touch_id = id;
     cur_press = false;
+    dms_click = false;
     kbd_unpress_key(&keyboard, time);
     drag_x = touch_x;
     drag_y = touch_y;
@@ -418,6 +573,11 @@ wl_touch_down(void *data, struct wl_touch *wl_touch, uint32_t serial,
     if (kbd_on_resize_handle(&keyboard, touch_x, touch_y)) {
         resizing = true;
         kbd_clear_last_popup(&keyboard);
+        return;
+    }
+
+    if (kbd_on_dms_button(&keyboard, touch_x, touch_y)) {
+        dms_touch = dms_armed = true;
         return;
     }
 
@@ -449,7 +609,13 @@ wl_touch_up(void *data, struct wl_touch *wl_touch, uint32_t serial,
         return;
     }
     touch_active = false;
-    if (resizing || dragging)
+    if (dms_touch) {
+        dms_touch = false;
+        if (dms_armed) {
+            dms_armed = false;
+            dms_activate();
+        }
+    } else if (resizing || dragging)
         gesture_done = true;
     else
         kbd_release_key(&keyboard, time);
@@ -468,6 +634,11 @@ wl_touch_motion(void *data, struct wl_touch *wl_touch, uint32_t time,
         drag_dx = wl_fixed_to_int(x) - drag_x;
         drag_dy = wl_fixed_to_int(y) - drag_y;
         gesture_dirty = true;
+        return;
+    }
+
+    if (dms_touch) {
+        dms_armed &= kbd_on_dms_button(&keyboard, wl_fixed_to_int(x), wl_fixed_to_int(y));
         return;
     }
 
@@ -491,7 +662,9 @@ wl_touch_cancel(void *data, struct wl_touch *wl_touch)
         return;
     }
     touch_active = false;
-    if (resizing || dragging) {
+    if (dms_touch) {
+        dms_touch = dms_armed = false;
+    } else if (resizing || dragging) {
         gesture_dirty = false;
         gesture_done = true;
     } else {
@@ -525,6 +698,7 @@ wl_pointer_leave(void *data, struct wl_pointer *wl_pointer, uint32_t serial,
                  struct wl_surface *surface)
 {
     cur_x = cur_y = -1;
+    dms_click = false;
 }
 
 void
@@ -553,6 +727,15 @@ wl_pointer_button(void *data, struct wl_pointer *wl_pointer, uint32_t serial,
 
     struct key *next_key;
     cur_press = state == WL_POINTER_BUTTON_STATE_PRESSED;
+
+    if (button == BTN_LEFT && (dms_click ||
+        (cur_press && kbd_on_dms_button(&keyboard, cur_x, cur_y)))) {
+        dms_click = cur_press;
+        cur_press = false;
+        if (!dms_click && kbd_on_dms_button(&keyboard, cur_x, cur_y))
+            dms_activate();
+        return;
+    }
 
     if (cur_press && cur_y < (int)keyboard.handle_height) {
         cur_press = false;
@@ -784,8 +967,7 @@ redimension_keyboard()
                                          resized_height ? 0 : custom_width, requested, key_aspect);
     if (!size.unit_w || !size.unit_h)
         die("Output too small for keyboard\n");
-    keyboard.resize_gutter = size.gutter;
-    keyboard.w = ANSI_UNITS * size.unit_w + size.gutter;
+    keyboard.w = ANSI_UNITS * size.unit_w;
     height = ANSI_ROWS * size.unit_h;
     if (size.unit_w < MIN_KEY_SIZE || size.unit_h < MIN_KEY_SIZE)
         fprintf(stderr, "Output too small for 60px keys: %ux%u logical pixels\n", size.unit_w, size.unit_h);
@@ -793,7 +975,7 @@ redimension_keyboard()
     uint32_t wanted_width = custom_width ? custom_width : available_width * 0.78;
     keyboard.w = wanted_width < max_width ? wanted_width : max_width;
 #endif
-    if (keyboard.w < 2 * MIN_DRAG_HANDLE_HEIGHT)
+    if (keyboard.w < (keyboard.resizable ? 3 : 2) * MIN_DRAG_HANDLE_HEIGHT)
         die("Output %ux%u is too small for separate touch controls\n", available_width, available_height);
     if (height > max_height - keyboard.handle_height)
         height = max_height - keyboard.handle_height;
@@ -885,7 +1067,7 @@ update_gesture(void)
     if (gesture_dirty && resizing) {
         /* Project onto the corner's allowed direction, relative to touch-down. */
         double horizontal = ANSI_UNITS * key_aspect, vertical = ANSI_ROWS;
-        double delta = (drag_dx * horizontal + drag_dy * vertical) /
+        double delta = (drag_dx * horizontal - drag_dy * vertical) /
                        (horizontal * horizontal + vertical * vertical);
         int64_t requested = drag_height - keyboard.handle_height + lround(delta) * ANSI_ROWS;
         struct ansi_size size = ansi_size_for(available_width > 48 ? available_width - 48 : 1,
@@ -893,11 +1075,10 @@ update_gesture(void)
             0, requested > 0 ? requested : 1, key_aspect);
         uint32_t new_height = keyboard.handle_height + ANSI_ROWS * size.unit_h;
         size_changed = new_height != keyboard.h;
-        keyboard.w = ANSI_UNITS * size.unit_w + size.gutter;
+        keyboard.w = ANSI_UNITS * size.unit_w;
         keyboard.h = new_height;
         left = clamp_margin(drag_left, available_width, keyboard.w);
-        bottom = clamp_margin((int64_t)drag_bottom + drag_height - new_height,
-                              available_height, new_height);
+        bottom = clamp_margin(drag_bottom, available_height, new_height);
     } else if (gesture_dirty && dragging) {
         left = clamp_margin((int64_t)drag_left + drag_dx, available_width, keyboard.w);
         bottom = clamp_margin((int64_t)drag_bottom - drag_dy, available_height, keyboard.h);
@@ -1021,7 +1202,7 @@ usage(char *argv0)
     fprintf(stderr, "  --dock [left|right|full] - Dock keyboard to left or right edge\n");
     fprintf(stderr, "  --ratio [0.3-1.0]        - Screen width ratio for docked keyboard\n");
 #ifdef RESIZABLE_ANSI
-    fprintf(stderr, "  --width [pixels]         - Requested panel width including resize gutter\n");
+    fprintf(stderr, "  --width [pixels]         - Requested panel width\n");
 #else
     fprintf(stderr, "  --width [pixels]         - Custom fixed width in pixels\n");
 #endif
@@ -1030,6 +1211,7 @@ usage(char *argv0)
     fprintf(stderr, "  --dragbar-height [pixels] - Top touch bar height (default %d, minimum %d)\n",
             DRAG_HANDLE_HEIGHT, MIN_DRAG_HANDLE_HEIGHT);
     fprintf(stderr, "  --double-space-period    - Double tap space to insert period and space\n");
+    fprintf(stderr, "  --no-dms-button          - Hide the optional DMS Dock button\n");
     fprintf(stderr, "  --non-exclusive    - Allow the keyboard to overlap "
                     "windows. Do not request an exclusive zone from the "
                     "compositor\n");
@@ -1065,6 +1247,7 @@ hide()
         gesture_frame = NULL;
     }
     cur_press = false;
+    dms_armed = dms_click = dms_pending = false;
     kbd_unpress_key(&keyboard, time);
 
     if (wfs_draw_surf) {
@@ -1095,6 +1278,7 @@ hide()
     zwlr_layer_surface_v1_destroy(layer_surface);
     layer_surface = NULL;
     layer_surface_configured = false;
+    dms_set_available(0);
 
     // Cancel pending frame callback before destroying surface
     if (draw_surf.frame_cb) {
@@ -1124,6 +1308,7 @@ show()
 
     refresh_available_dimension();
     redimension_keyboard();
+    dms_next_probe = 0;
 
     draw_surf.surf = wl_compositor_create_surface(compositor);
     wl_surface_add_listener(
@@ -1235,6 +1420,8 @@ main(int argc, char **argv)
 #ifndef RESIZABLE_ANSI
     landscape_height = KBD_PIXEL_LANDSCAPE_HEIGHT;
     normal_height = KBD_PIXEL_HEIGHT;
+#else
+    keyboard.resizable = true;
 #endif
 
     char *tmp;
@@ -1497,6 +1684,8 @@ main(int argc, char **argv)
                 dock_mode = DOCK_FULL;
                 width_ratio = 1.0;
             }
+        } else if (!strcmp(argv[i], "--no-dms-button")) {
+            dms_disabled = true;
         } else if (!strcmp(argv[i], "--dragbar-height")) {
             if (i >= argc - 1) {
                 usage(argv[0]);
@@ -1655,14 +1844,15 @@ main(int argc, char **argv)
         die("Failed to disable handled signals: %d\n", errno);
     }
 
-    fds[SIGNAL_FD].fd = signalfd(-1, &signal_mask, 0);
+    fds[SIGNAL_FD].fd = signalfd(-1, &signal_mask, SFD_CLOEXEC);
     if (fds[SIGNAL_FD].fd == -1) {
         die("Failed to get signalfd: %d\n", errno);
     }
 
     while (run_display && !keyboard.dismiss) {
+        int timeout = dms_update();
         wl_display_flush(display);
-        poll(fds, 2, -1);
+        poll(fds, 2, timeout);
 
         if (fds[WAYLAND_FD].revents & POLLIN)
             wl_display_dispatch(display);
@@ -1705,5 +1895,10 @@ main(int argc, char **argv)
 
     free(position_path);
     g_free(size_path);
+    if (dms_child) {
+        kill(dms_child, SIGKILL);
+        while (waitpid(dms_child, NULL, 0) == -1 && errno == EINTR) {}
+        close(dms_output);
+    }
     return 0;
 }

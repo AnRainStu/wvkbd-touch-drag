@@ -34,7 +34,7 @@ static void check_render(struct kbd *kb, unsigned scale)
     assert(pixel(image, w / 2, 3 * scale) >> 24 == DEFAULT_BG_ALPHA);
     unsigned header = kb->handle_height;
     assert(pixel(image, w / 2, (header / 2) * scale) == UINT32_MAX); /* grip */
-    assert(pixel(image, w - (header + 5) * scale, 20 * scale) >> 24 == DEFAULT_BG_ALPHA);
+    assert(pixel(image, w / 4, 20 * scale) >> 24 == DEFAULT_BG_ALPHA);
     assert(pixel(image, 10 * scale, (header + 22) * scale) >> 24 == 255);
     unsigned unit = kb->layout->keyheight;
     unsigned border = KBD_KEY_BORDER;
@@ -47,7 +47,7 @@ static void check_render(struct kbd *kb, unsigned scale)
     assert(pixel(image, (unit / 2) * scale,
                  (header + unit - border) * scale) >> 24 == DEFAULT_BG_ALPHA);
 
-    pango_layout_set_text(buffer.layout, "↘", -1);
+    pango_layout_set_text(buffer.layout, "↗", -1);
     assert(pango_layout_get_unknown_glyphs_count(buffer.layout) == 0);
 
     pango_layout_set_text(buffer.layout, "⌄", -1);
@@ -82,7 +82,7 @@ int main(void)
     const unsigned width = 1152;
     const unsigned counts[] = {15, 15, 15, 14, 13, 9};
     struct kbd kb = {.layout = &layouts[Compact75], .schemes = schemes,
-        .w = width + RESIZE_HANDLE_SIZE, .resize_gutter = RESIZE_HANDLE_SIZE,
+        .w = width, .resizable = true,
         .h = KBD_PIXEL_HEIGHT + DRAG_HANDLE_HEIGHT,
         .handle_height = DRAG_HANDLE_HEIGHT, .corner_radius = DEFAULT_CORNER_RADIUS};
     unsigned row = 0, count = 0, end = 0;
@@ -110,11 +110,20 @@ int main(void)
     assert(row == 6);
     assert(kbd_get_key(&kb, width * 14.5 / 16, DRAG_HANDLE_HEIGHT + 4 * 72 + 36)->code == KEY_UP);
     assert(kbd_get_key(&kb, width * 14.5 / 16, DRAG_HANDLE_HEIGHT + 5 * 72 + 36)->code == KEY_DOWN);
-    assert(kbd_on_resize_handle(&kb, width, kb.h - 92));
-    assert(kbd_on_resize_handle(&kb, kb.w - 1, kb.h - 1));
-    assert(!kbd_on_resize_handle(&kb, width - 1, kb.h - 1));
-    assert(!kbd_on_resize_handle(&kb, kb.w - 1, 0));
-    assert(!kbd_get_key(&kb, kb.w - 1, kb.h - 1));
+    assert(kbd_get_key(&kb, kb.w - 1, kb.h - 1)->code == KEY_RIGHT);
+    assert(kbd_on_resize_handle(&kb, width - 96, 0));
+    assert(kbd_on_resize_handle(&kb, width - 49, 47));
+    assert(!kbd_on_resize_handle(&kb, width - 97, 0));
+    assert(!kbd_on_resize_handle(&kb, width - 48, 0));
+    assert(!kbd_on_resize_handle(&kb, width - 49, 48));
+    assert(!kbd_on_dms_button(&kb, width - 97, 0));
+    kb.dms_available = true;
+    assert(kbd_on_dms_button(&kb, width - 144, 0));
+    assert(kbd_on_dms_button(&kb, width - 97, 47));
+    assert(!kbd_on_dms_button(&kb, width - 145, 0));
+    assert(!kbd_on_dms_button(&kb, width - 96, 0));
+    assert(!kbd_on_dms_button(&kb, width - 97, 48));
+    assert(!kbd_get_key(&kb, width - 97, 47));
     assert(DRAG_HANDLE_HEIGHT == 48 && DRAG_HANDLE_HEIGHT >= MIN_DRAG_HANDLE_HEIGHT);
     assert(kbd_on_hide_button(&kb, kb.w - DRAG_HANDLE_HEIGHT, 0));
     assert(kbd_on_hide_button(&kb, kb.w - 1, DRAG_HANDLE_HEIGHT - 1));
@@ -129,12 +138,12 @@ int main(void)
     }
     check_render(&kb, 1);
     check_render(&kb, 2);
-    const unsigned limits[] = {60, 119};
+    const unsigned limits[] = {60, 125};
     for (unsigned i = 0; i < sizeof(limits) / sizeof(*limits); ++i) {
         unsigned unit = limits[i];
-        kb.w = ANSI_UNITS * unit + RESIZE_HANDLE_SIZE;
+        kb.w = ANSI_UNITS * unit;
         kb.h = ANSI_ROWS * unit + DRAG_HANDLE_HEIGHT;
-        kbd_init_layout(kb.layout, kb.w - kb.resize_gutter, kb.h - kb.handle_height,
+        kbd_init_layout(kb.layout, kb.w, kb.h - kb.handle_height,
                         kb.handle_height);
         for (const struct key *k = keys_75; k->type != Last; ++k) {
             if (k->width == 1 && k->type != Pad)
@@ -144,11 +153,23 @@ int main(void)
     }
     kb.handle_height = 92;
     kb.h = KBD_PIXEL_HEIGHT + kb.handle_height;
-    kb.w = width + RESIZE_HANDLE_SIZE;
+    kb.w = width;
     kbd_init_layout(kb.layout, width, KBD_PIXEL_HEIGHT, kb.handle_height);
     assert(kbd_on_hide_button(&kb, kb.w - 92, 91));
     assert(!kbd_on_hide_button(&kb, kb.w - 93, 91));
+    assert(kbd_on_resize_handle(&kb, kb.w - 93, 91));
+    assert(kbd_on_dms_button(&kb, kb.w - 185, 91));
+    assert(!kbd_on_dms_button(&kb, kb.w - 184, 91));
+    assert(!kbd_on_dms_button(&kb, kb.w - 233, 91));
     check_render(&kb, 1);
+    kb.handle_height = MIN_DRAG_HANDLE_HEIGHT;
+    assert(kbd_on_dms_button(&kb, kb.w - 132, 0));
+    assert(kbd_on_dms_button(&kb, kb.w - 89, 43));
+    assert(!kbd_on_dms_button(&kb, kb.w - 89, 44));
+    kb.w = 176;
+    assert(kbd_on_dms_button(&kb, 44, 0));
+    kb.w = 175;
+    assert(!kbd_on_dms_button(&kb, 44, 0));
     for (unsigned i = 0; i < sizeof(schemes) / sizeof(*schemes); ++i)
         pango_font_description_free(schemes[i].font_description);
     puts("75% ANSI: all 81 key centers hit, exact 72 x 72 units");

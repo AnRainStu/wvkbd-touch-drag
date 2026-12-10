@@ -53,7 +53,13 @@ can be patched to add new features.
 
 *--dragbar-height* _pixels_
 	Requested top touch bar height (default 48, minimum 44). Use 92 for
-	the previous height.
+	the previous height. On desktop, drag the upper-right ↗ handle to
+	resize the keyboard.
+
+*--no-dms-button*
+	Hide the optional Dux Modular Shell Dock button and disable its IPC
+	checks. The button normally appears when the current session responds
+	to a read-only Dock status request.
 
 *--fn* _font_
 	set font and size (e.g. DejaVu Sans 20)

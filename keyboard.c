@@ -252,7 +252,21 @@ kbd_get_row_length(struct key *k)
 static uint32_t
 hide_button_width(const struct kbd *kb)
 {
-    return kb->w / 2 < kb->handle_height ? kb->w / 2 : kb->handle_height;
+    return MIN(kb->w / (kb->resizable ? 3 : 2), kb->handle_height);
+}
+
+static uint32_t
+drag_area_width(const struct kbd *kb)
+{
+    return kb->w - hide_button_width(kb) * (kb->resizable ? 2 : 1);
+}
+
+static uint32_t
+dms_button_width(const struct kbd *kb)
+{
+    uint32_t width = MIN(kb->handle_height, DRAG_HANDLE_HEIGHT);
+    return kb->dms_available && drag_area_width(kb) >= width + MIN_DRAG_HANDLE_HEIGHT
+        ? width : 0;
 }
 
 bool
@@ -264,9 +278,15 @@ kbd_on_hide_button(const struct kbd *kb, uint32_t x, uint32_t y)
 bool
 kbd_on_resize_handle(const struct kbd *kb, uint32_t x, uint32_t y)
 {
-    return kb->resize_gutter && x < kb->w && y < kb->h &&
-        x >= kb->w - kb->resize_gutter && y >= kb->handle_height &&
-        y >= kb->h - (kb->h < RESIZE_HANDLE_SIZE ? kb->h : RESIZE_HANDLE_SIZE);
+    return kb->resizable && y < kb->handle_height &&
+        x >= drag_area_width(kb) && x < kb->w - hide_button_width(kb);
+}
+
+bool
+kbd_on_dms_button(const struct kbd *kb, uint32_t x, uint32_t y)
+{
+    uint32_t right = drag_area_width(kb);
+    return y < kb->handle_height && x < right && x >= right - dms_button_width(kb);
 }
 
 struct key *
@@ -702,7 +722,7 @@ kbd_draw_key(struct kbd *kb, struct key *k, enum key_draw_type type)
     struct clr_scheme *scheme = &kb->schemes[k->scheme];
     if (k->w <= 2 * KBD_KEY_BORDER || k->h <= 2 * KBD_KEY_BORDER)
         return;
-    double font_scale = kb->resize_gutter ?
+    double font_scale = kb->resizable ?
         (kb->h - kb->handle_height) / 432.0 : 1.0;
 
     switch (type) {
@@ -756,19 +776,15 @@ kbd_draw_key(struct kbd *kb, struct key *k, enum key_draw_type type)
 }
 
 void
-kbd_draw_layout(struct kbd *kb)
+kbd_draw_header(struct kbd *kb)
 {
     struct drwsurf *d = kb->surf;
-    struct key *next_key = kb->layout->keys;
-    if (kb->debug)
-        fprintf(stderr, "Draw layout\n");
-
-    if (kb->corner_radius > 0)
-        drw_do_clear(d, 0, 0, kb->w, kb->h);
-    drw_fill_rectangle(d, kb->schemes[0].bg, 0, 0, kb->w, kb->h, 0);
+    drw_do_clear(d, 0, 0, kb->w, kb->handle_height);
+    drw_fill_rectangle(d, kb->schemes[0].bg, 0, 0, kb->w, kb->handle_height, 0);
 
     uint32_t button_width = hide_button_width(kb);
-    uint32_t drag_width = kb->w - button_width;
+    uint32_t dms_width = dms_button_width(kb);
+    uint32_t drag_width = drag_area_width(kb) - dms_width;
     uint32_t grip_width = MIN(80, drag_width);
     uint32_t grip_x = MIN((kb->w - grip_width) / 2, drag_width - grip_width);
     if (kb->handle_height >= 8)
@@ -779,14 +795,29 @@ kbd_draw_layout(struct kbd *kb)
                       button_width, kb->handle_height, 0, "⌄",
                       kb->schemes[1].font_description, 1.0);
 
-    if (kb->resize_gutter) {
-        uint32_t size = kb->h - kb->handle_height;
-        if (size > RESIZE_HANDLE_SIZE)
-            size = RESIZE_HANDLE_SIZE;
-        drw_draw_text(d, kb->schemes[1].text, kb->w - kb->resize_gutter,
-                      kb->h - size, kb->resize_gutter, size, 0, "↘",
+    if (kb->resizable)
+        drw_draw_text(d, kb->schemes[1].text, drag_area_width(kb), 0,
+                      button_width, kb->handle_height, 0, "↗",
                       kb->schemes[1].font_description, 1.0);
-    }
+    if (dms_width)
+        drw_draw_text(d, kb->schemes[1].text, drag_width, 0,
+                      dms_width, kb->handle_height, 2, "DMS",
+                      kb->schemes[1].font_description, 1.0);
+}
+
+void
+kbd_draw_layout(struct kbd *kb)
+{
+    struct drwsurf *d = kb->surf;
+    struct key *next_key = kb->layout->keys;
+    if (kb->debug)
+        fprintf(stderr, "Draw layout\n");
+
+    if (kb->corner_radius > 0)
+        drw_do_clear(d, 0, 0, kb->w, kb->h);
+    drw_fill_rectangle(d, kb->schemes[0].bg, 0, kb->handle_height,
+                       kb->w, kb->h - kb->handle_height, 0);
+    kbd_draw_header(kb);
 
     while (next_key->type != Last) {
         if ((next_key->type == Pad) || (next_key->type == EndRow)) {
@@ -825,7 +856,7 @@ kbd_resize(struct kbd *kb, struct layout *layouts, uint8_t layoutcount)
                 fprintf(stderr, "Initialising unnamed layout %d, keymap %s\n",
                         i, layouts[i].keymap_name);
         }
-        kbd_init_layout(&layouts[i], kb->w - kb->resize_gutter, kb->h - kb->handle_height,
+        kbd_init_layout(&layouts[i], kb->w, kb->h - kb->handle_height,
                         kb->handle_height);
     }
     kbd_draw_layout(kb);
