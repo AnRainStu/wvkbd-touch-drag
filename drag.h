@@ -3,7 +3,7 @@
 
 #include <stdint.h>
 
-#define DRAG_HANDLE_HEIGHT 28
+#define DRAG_HANDLE_HEIGHT 92
 #define DEFAULT_BG_ALPHA 217
 #define DEFAULT_CORNER_RADIUS 20
 

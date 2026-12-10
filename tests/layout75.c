@@ -32,9 +32,29 @@ static void check_render(struct kbd *kb, unsigned scale)
     assert(pixel(image, 0, 0) == 0 && pixel(image, w - 1, 0) == 0);
     assert(pixel(image, 0, h - 1) == 0 && pixel(image, w - 1, h - 1) == 0);
     assert(pixel(image, w / 2, 3 * scale) >> 24 == DEFAULT_BG_ALPHA);
-    assert(pixel(image, w / 2, 13 * scale) == UINT32_MAX); /* grip */
-    assert(pixel(image, w - 65 * scale, 14 * scale) >> 24 == 255); /* Hide keycap */
-    assert(pixel(image, 10 * scale, 50 * scale) >> 24 == 255); /* Esc keycap */
+    assert(pixel(image, w / 2, (DRAG_HANDLE_HEIGHT / 2) * scale) == UINT32_MAX); /* grip */
+    assert(pixel(image, w - 65 * scale, 20 * scale) >> 24 == DEFAULT_BG_ALPHA);
+    assert(pixel(image, 10 * scale, (DRAG_HANDLE_HEIGHT + 22) * scale) >> 24 == 255);
+
+    pango_layout_set_text(buffer.layout, "⌄", -1);
+    assert(pango_layout_get_unknown_glyphs_count(buffer.layout) == 0);
+    unsigned left = w, right = 0, top = h, bottom = 0;
+    for (unsigned y = 0; y < DRAG_HANDLE_HEIGHT * scale; ++y) {
+        for (unsigned x = w - DRAG_HANDLE_HEIGHT * scale; x < w; ++x) {
+            if ((pixel(image, x, y) & 0xff) <= 64)
+                continue;
+            if (x < left) left = x;
+            if (x > right) right = x;
+            if (y < top) top = y;
+            if (y > bottom) bottom = y;
+        }
+    }
+    assert(left <= right && top <= bottom);
+    unsigned glyph_w = right - left + 1, glyph_h = bottom - top + 1;
+    assert(glyph_w >= 5 * scale && glyph_w <= 24 * scale);
+    assert(glyph_h >= 3 * scale && glyph_h <= 16 * scale);
+    printf("Arrow ink at %ux: %u x %u physical pixels (92 x 92 logical hit area)\n",
+           scale, glyph_w, glyph_h);
 
     g_object_unref(buffer.layout);
     cairo_region_destroy(surface.damage);
@@ -46,7 +66,7 @@ static void check_render(struct kbd *kb, unsigned scale)
 int main(void)
 {
     const unsigned width = 1597; /* floor(2048 * .78) */
-    const unsigned counts[] = {16, 17, 14, 13, 13, 13};
+    const unsigned counts[] = {15, 15, 15, 14, 13, 9};
     struct kbd kb = {.layout = &layouts[Compact75], .schemes = schemes,
         .w = width, .h = KBD_PIXEL_HEIGHT + DRAG_HANDLE_HEIGHT,
         .handle_height = DRAG_HANDLE_HEIGHT, .corner_radius = DEFAULT_CORNER_RADIUS};
@@ -64,15 +84,21 @@ int main(void)
                 break;
             continue;
         }
-        assert(k->x == end && k->y == DRAG_HANDLE_HEIGHT + row * 66 && k->h == 66);
+        assert(k->x == end && k->y == DRAG_HANDLE_HEIGHT + row * 90 && k->h == 90);
         end = k->x + k->w;
         if (k->type != Pad) {
-            assert(k->w >= 87);
+            assert(k->w >= 99);
             assert(kbd_get_key(&kb, k->x + k->w / 2, k->y + k->h / 2) == k);
             ++count;
         }
     }
     assert(row == 6);
+    assert(kbd_get_key(&kb, width * 14.5 / 16, DRAG_HANDLE_HEIGHT + 4 * 90 + 45)->code == KEY_UP);
+    assert(kbd_get_key(&kb, width * 14.5 / 16, DRAG_HANDLE_HEIGHT + 5 * 90 + 45)->code == KEY_DOWN);
+    assert(DRAG_HANDLE_HEIGHT >= 92);
+    assert(kbd_on_hide_button(&kb, width - 92, 0));
+    assert(kbd_on_hide_button(&kb, width - 1, DRAG_HANDLE_HEIGHT - 1));
+    assert(!kbd_on_hide_button(&kb, width - 93, DRAG_HANDLE_HEIGHT / 2));
     assert(kbd_on_hide_button(&kb, width - 37, DRAG_HANDLE_HEIGHT / 2));
     assert(!kbd_on_hide_button(&kb, width / 2, DRAG_HANDLE_HEIGHT / 2));
     assert(!kbd_on_hide_button(&kb, width - 37, DRAG_HANDLE_HEIGHT));
@@ -85,7 +111,7 @@ int main(void)
     check_render(&kb, 2);
     for (unsigned i = 0; i < sizeof(schemes) / sizeof(*schemes); ++i)
         pango_font_description_free(schemes[i].font_description);
-    puts("75% layout: six non-overlapping rows, all 86 key centers hit, minimum 87 x 66");
-    puts("Header Hide hit area and ARGB panel passed at 1x and 2x");
+    puts("75% ANSI: six non-overlapping rows, all 81 key centers hit, minimum 99 x 90");
+    puts("Header arrow hit area and ARGB panel passed at 1x and 2x");
     return 0;
 }

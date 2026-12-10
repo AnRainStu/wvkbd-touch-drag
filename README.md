@@ -3,30 +3,31 @@
 ## Touch-drag branch for niri
 
 Based on [wvkbd 0.21, commit `4ae7824`](https://github.com/jjsullivan5196/wvkbd/tree/4ae78249f39e1c9ce67a939d338aab2ad1e3d919).
-The default is a six-row **75% compact** layout, using the upstream `deskintl`
+The default is a six-row **75% ANSI** layout modeled on the 81-key
+[ATK RS7 Air](https://www.atk.store/products/atk-rs7-air-esports-hall-effect-keyboard), using the upstream `deskintl`
 keymap and input engine. It has a touch-only grip above the keys, a centered
 initial position 28 logical pixels above the bottom of the usable area, and a
-**Hide** button at the right of the top bar. It closes the keyboard from any
+small **⌄** arrow at the right of the top bar. It closes the keyboard from any
 layout, including symbol pages, and the next launch in the same session restores
-the last dragged position. The bottom-row `⌄` remains available. The default
+the last dragged position. The default
 layer is `overlay`, the exclusive zone is zero, and keyboard interactivity is
 `none`. The grip sends no keys.
 
 ### Using it on an ARM64 tablet
 
-Download `wvkbd-touch-drag-0.21-3-aarch64.pkg.tar.zst` and `SHA256SUMS` from
-[v0.21-touch-drag.3](https://github.com/AnRainStu/wvkbd-touch-drag/releases/tag/v0.21-touch-drag.3).
+Download `wvkbd-touch-drag-0.21-4-aarch64.pkg.tar.zst` and `SHA256SUMS` from
+[v0.21-touch-drag.4](https://github.com/AnRainStu/wvkbd-touch-drag/releases/tag/v0.21-touch-drag.4).
 On Arch Linux ARM (`uname -m` reports `aarch64`), verify and install:
 
 ```sh
-grep '  wvkbd-touch-drag-0.21-3-aarch64.pkg.tar.zst$' SHA256SUMS | sha256sum -c - &&
-  sudo pacman -U ./wvkbd-touch-drag-0.21-3-aarch64.pkg.tar.zst
+grep '  wvkbd-touch-drag-0.21-4-aarch64.pkg.tar.zst$' SHA256SUMS | sha256sum -c - &&
+  sudo pacman -U ./wvkbd-touch-drag-0.21-4-aarch64.pkg.tar.zst
 ```
 
 After a successful install, launch it from the niri desktop:
 
 ```sh
-/usr/bin/wvkbd-touch-drag -H 400 -L 400 --no-popup
+/usr/bin/wvkbd-touch-drag -H 540 -L 540 --no-popup
 ```
 
 Run the final command in the **niri desktop** after closing any other active
@@ -34,9 +35,9 @@ on-screen keyboard. The release has SHA-256 checksums and no package signature;
 leave your pacman policy in place. The package owns only its two named commands
 and license files. It neither conflicts with nor provides/replaces upstream
 `wvkbd` because it does not install any of its paths. It does not migrate a
-manual installation. Installing 0.21-3 upgrades 0.21-2 in place. In an existing
+manual installation. Installing 0.21-4 upgrades 0.21-3 in place. In an existing
 desktop launcher, use the absolute command above and remove old `simple,special`
-layer selections, `-H 248` / `-L 248`, and old appearance overrides.
+layer selections, old height flags (including `-H 400 -L 400`), and old appearance overrides.
 Leave any login launcher pointed at its existing executable.
 
 For the original desktop layout or the compact mobile layout:
@@ -50,26 +51,32 @@ For the original desktop layout or the compact mobile layout:
 
 | Row | Keys | Count | Minimum hit width at 2048×1280 |
 | --- | --- | ---: | ---: |
-| F | Esc, F1–F12 · Ins, Home, PgUp | 16 | 87 |
-| Number | `` ` ``, 1–0, `-`, `=`, Backspace · Del, End, PgDn | 17 | 87 |
-| Q | Tab, Q–P, `[`, `]`, `\` | 14 | 87 |
-| A | Caps, A–L, `;`, `'`, Enter | 13 | 87 |
-| Z | Shift, Z–M, `,`, `.`, `/`, Shift · ↑ | 13 | 87 |
-| Bottom | Ctrl, Super, Alt, Space, AltGr, Ctrl, IME, Compose, Sym, ⌄ · ← ↓ → | 13 | 87 |
+| F | Esc, F1–F12 · Ins, Del | 15 | 99 |
+| Number | `` ` ``, 1–0, `-`, `=`, Backspace · End | 15 | 99 |
+| Q | Tab, Q–P, `[`, `]`, `\` · PgUp | 15 | 99 |
+| A | Caps, A–L, `;`, `'`, Enter · PgDn | 14 | 99 |
+| Z | Shift, Z–M, `,`, `.`, `/`, Shift · ↑ | 13 | 99 |
+| Bottom | Ctrl, Super, Alt, Space, AltGr, Fn · ← ↓ → | 9 | 99 |
 
-`IME` sends **Ctrl+Space**. Set Fcitx5's trigger to that shortcut if it was
+Total: 81 keys, plus the separate header arrow. Following the manufacturer's
+front-view photo, Home and right Ctrl are on the secondary page rather than
+additional main-row keys. Tap Ctrl then Space for **Ctrl+Space**, or use `IME`
+on the Fn page. Set Fcitx5's trigger to that shortcut if it was
 customized, and omit `--auto` so Fcitx5/Rime can keep its input-method connection.
-`Sym` opens shifted punctuation and the upstream math, punctuation and bracket
+`Fn` opens shifted punctuation and the upstream math, punctuation and bracket
 pages; `Abc` returns to the main layout. Shift/AltGr and upstream Compose
 remain available. The main layout has no separate numeric keypad.
 
-Keep the default `-H 400 -L 400` on a 2048×1280 logical output. The keyboard
+Use `-H 540 -L 540` (the new defaults) on a 2048×1280 logical output. The keyboard
 is `floor(2048 × 0.78) = 1597` logical pixels wide by default. Each main row
-spans 18.25 units; the narrowest key is one unit, or at least
-`floor(1597 / 18.25) = 87` logical pixels. At 400 pixels for six rows the
-hit height is `floor(400 / 6) = 66`, plus a separate 28-pixel grip above
-the rows. On shorter outputs the keyboard is capped at half the usable
-height; avoid reusing the mobile height. Use `--width` to widen it if needed.
+spans 16 units; the narrowest key is one unit, or at least
+`floor(1597 / 16) = 99` logical pixels. The six rows are 90 pixels high,
+plus a separate 92-pixel header, for a total height of 632. On shorter
+outputs the panel fits within the usable height less the initial 28-pixel
+bottom gap. Use `--width` to widen it if needed. If 2048×1280 is the physical
+mode at scale 1.6667 (roughly 1229×768 logical), use `--width 1056` for
+66-logical-pixel minimum key width. Based on a measured 28 logical pixels
+≈ 3.7 mm, the 92-pixel header is about 12.2 mm, 90-pixel rows about 11.9 mm.
 
 ### Appearance and touch controls
 
@@ -81,14 +88,17 @@ height; avoid reusing the mobile height. Use `--width` to widen it if needed.
   `--corner-radius 0` for square corners. The effective radius is limited by
   the header height and window size. The visual corners are transparent; the
   layer-shell input area is still rectangular.
-- **Hide** has a separate 74×28 logical-pixel touch target at 2048×1280. It is
-  outside the six key rows. Drag from the rest of the top bar.
+- `--dragbar-height 92` is the default and minimum requested height. The
+  **⌄** arrow has a 92×92 logical-pixel target at 2048×1280, with only the
+  glyph painted (no keycap). Drag from the rest of the header. On very small
+  outputs the header is capped at one quarter of usable height and the
+  close target at one third of panel width.
 
 1. Focus a text field. Touch the top grip, move up and sideways, then let go.
    The keyboard should follow the finger, stay where released, and leave the
    text field focused and the application window the same size. The grip
    should produce no characters. Drag to an edge to check the clamp.
-2. Tap **Hide** and launch the same command again in the same desktop session.
+2. Tap **⌄** and launch the same command again in the same desktop session.
    Confirm it reopens at the dragged position, then drag it again.
 3. Type letters, use Shift and the symbol layer, then test a Rime conversion
    in the same field. After a second close/reopen, check ordinary typing is
@@ -117,9 +127,9 @@ the bounds; there is no cross-output drag.
 
 **Verification:** the ARM64 package was built and installed with ARM64
 `makepkg` and `pacman -U` in an isolated Arch Linux ARM userland on x86-64.
-The six-row geometry and all 86 key centers were checked. ARGB render checks
+The six-row geometry and all 81 key centers were checked. ARGB render checks
 at 1× and 2× covered opacity, the header control, and clear outer corners.
-With synthetic touch in nested niri, **Hide** closed the layer and relaunching
+With synthetic touch in nested niri, **⌄** closed the layer and relaunching
 restored the dragged margins.
 Physical touch, scaling and Fcitx5/Rime behavior remain to be tested on-device.
 

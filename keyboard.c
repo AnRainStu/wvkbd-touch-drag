@@ -9,6 +9,7 @@
 #include <linux/input-event-codes.h>
 
 #include "drw.h"
+#include "drag.h"
 #include "os-compatibility.h"
 
 #define MAX_LAYERS 25
@@ -54,7 +55,7 @@ kbd_next_layer(struct kbd *kb, struct key *k, bool invert)
         ((bool)kb->compose)) {
         // with modifiers ctrl/alt/altgr: switch to the first layer
         layer_index = 0;
-        kb->mods = 0;
+        kbd_clear_modifiers(kb, monotime() + kb->last_press_offset);
     } else if ((kb->mods & Shift) || (kb->mods & CapsLock) || (invert)) {
         // with modifiers shift/capslock or invert set: switch to the previous
         // layout in the layer sequence
@@ -73,8 +74,8 @@ kbd_next_layer(struct kbd *kb, struct key *k, bool invert)
             }
             layer_index = layercount - 1;
         }
-        if (!invert)
-            kb->mods ^= Shift;
+        if (!invert && (kb->mods & Shift))
+            kbd_clear_modifiers(kb, monotime() + kb->last_press_offset);
     } else {
         // normal behaviour: switch to the next layout in the layer sequence
         layer_index++;
@@ -251,7 +252,8 @@ kbd_get_row_length(struct key *k)
 static uint32_t
 hide_button_width(const struct kbd *kb)
 {
-    return kb->w < 222 ? kb->w / 3 : 74;
+    uint32_t wanted = kb->handle_height > DRAG_HANDLE_HEIGHT ? kb->handle_height : DRAG_HANDLE_HEIGHT;
+    return kb->w / 3 < wanted ? kb->w / 3 : wanted;
 }
 
 bool
@@ -290,14 +292,21 @@ kbd_get_layer_index(struct kbd *kb, struct layout *l)
 }
 
 void
-zwp_virtual_keyboard_v1_key_mods(struct zwp_virtual_keyboard_v1 *vkbd, uint32_t time, uint32_t mods, enum wl_keyboard_key_state state)
+zwp_virtual_keyboard_v1_key_mods(struct kbd *kb, uint32_t time, uint32_t mods, enum wl_keyboard_key_state state)
 {
-    if ((mods & Shift) == Shift)
-        zwp_virtual_keyboard_v1_key(vkbd, time, KEY_LEFTSHIFT, state);
+    struct zwp_virtual_keyboard_v1 *vkbd = kb->vkbd;
+    if ((mods & Shift) == Shift) {
+        zwp_virtual_keyboard_v1_key(vkbd, time, kb->shift_keycode ? kb->shift_keycode : KEY_LEFTSHIFT, state);
+        if (state == WL_KEYBOARD_KEY_STATE_RELEASED)
+            kb->shift_keycode = 0;
+    }
     if ((mods & CapsLock) == CapsLock)
         zwp_virtual_keyboard_v1_key(vkbd, time, KEY_CAPSLOCK, state);
-    if ((mods & Ctrl) == Ctrl)
-        zwp_virtual_keyboard_v1_key(vkbd, time, KEY_LEFTCTRL, state);
+    if ((mods & Ctrl) == Ctrl) {
+        zwp_virtual_keyboard_v1_key(vkbd, time, kb->ctrl_keycode ? kb->ctrl_keycode : KEY_LEFTCTRL, state);
+        if (state == WL_KEYBOARD_KEY_STATE_RELEASED)
+            kb->ctrl_keycode = 0;
+    }
     if ((mods & Alt) == Alt)
         zwp_virtual_keyboard_v1_key(vkbd, time, KEY_LEFTALT, state);
     if ((mods & Super) == Super)
@@ -309,7 +318,7 @@ zwp_virtual_keyboard_v1_key_mods(struct zwp_virtual_keyboard_v1 *vkbd, uint32_t 
 void
 kbd_clear_modifiers(struct kbd *kb, uint32_t time)
 {
-    zwp_virtual_keyboard_v1_key_mods(kb->vkbd, time, kb->mods, WL_KEYBOARD_KEY_STATE_RELEASED);
+    zwp_virtual_keyboard_v1_key_mods(kb, time, kb->mods, WL_KEYBOARD_KEY_STATE_RELEASED);
     zwp_virtual_keyboard_v1_modifiers(kb->vkbd, 0, 0, 0, 0);
     kb->mods = 0;
 }
@@ -352,27 +361,27 @@ kbd_unpress_key(struct kbd *kb, uint32_t time)
         if (unlatch_shift) {
             if (kb->debug) fprintf(stderr, "unlatch shift");
             kb->mods ^= Shift;
-            zwp_virtual_keyboard_v1_key_mods(kb->vkbd, time, Shift, WL_KEYBOARD_KEY_STATE_RELEASED);
+            zwp_virtual_keyboard_v1_key_mods(kb, time, Shift, WL_KEYBOARD_KEY_STATE_RELEASED);
         }
         if (unlatch_ctrl) {
             kb->mods ^= Ctrl;
-            zwp_virtual_keyboard_v1_key_mods(kb->vkbd, time, Ctrl, WL_KEYBOARD_KEY_STATE_RELEASED);
+            zwp_virtual_keyboard_v1_key_mods(kb, time, Ctrl, WL_KEYBOARD_KEY_STATE_RELEASED);
         }
         if (unlatch_alt) {
             kb->mods ^= Alt;
-            zwp_virtual_keyboard_v1_key_mods(kb->vkbd, time, Alt, WL_KEYBOARD_KEY_STATE_RELEASED);
+            zwp_virtual_keyboard_v1_key_mods(kb, time, Alt, WL_KEYBOARD_KEY_STATE_RELEASED);
         }
         if (unlatch_super) {
             kb->mods ^= Super;
-            zwp_virtual_keyboard_v1_key_mods(kb->vkbd, time, Super, WL_KEYBOARD_KEY_STATE_RELEASED);
+            zwp_virtual_keyboard_v1_key_mods(kb, time, Super, WL_KEYBOARD_KEY_STATE_RELEASED);
         }
         if (unlatch_altgr) {
             kb->mods ^= AltGr;
-            zwp_virtual_keyboard_v1_key_mods(kb->vkbd, time, AltGr, WL_KEYBOARD_KEY_STATE_RELEASED);
+            zwp_virtual_keyboard_v1_key_mods(kb, time, AltGr, WL_KEYBOARD_KEY_STATE_RELEASED);
         }
 
         if (added_mods)
-            zwp_virtual_keyboard_v1_key_mods(kb->vkbd, time, added_mods,
+            zwp_virtual_keyboard_v1_key_mods(kb, time, added_mods,
                                              WL_KEYBOARD_KEY_STATE_RELEASED);
         if (forced_mods || unlatch_shift || unlatch_ctrl || unlatch_alt ||
             unlatch_super || unlatch_altgr || unlatch_tab) {
@@ -470,7 +479,7 @@ kbd_press_key(struct kbd *kb, struct key *k, uint32_t time)
     switch (k->type) {
     case Code:
         if (k->code_mod) {
-            zwp_virtual_keyboard_v1_key_mods(kb->vkbd, time, k->code_mod & ~kb->mods,
+            zwp_virtual_keyboard_v1_key_mods(kb, time, k->code_mod & ~kb->mods,
                                              WL_KEYBOARD_KEY_STATE_PRESSED);
             if (k->reset_mod) {
                 zwp_virtual_keyboard_v1_modifiers(kb->vkbd, k->code_mod, 0, 0,
@@ -487,7 +496,7 @@ kbd_press_key(struct kbd *kb, struct key *k, uint32_t time)
         kbd_draw_key(kb, k, Press);
         if ((kb->shift_space_is_tab) && (k->code == KEY_SPACE) && (kb->mods & Shift)) {
             // shift space is tab
-            zwp_virtual_keyboard_v1_key_mods(kb->vkbd, time, Shift, WL_KEYBOARD_KEY_STATE_RELEASED);
+            zwp_virtual_keyboard_v1_key_mods(kb, time, Shift, WL_KEYBOARD_KEY_STATE_RELEASED);
             zwp_virtual_keyboard_v1_modifiers(kb->vkbd, kb->mods ^ Shift, 0, 0, 0);
             zwp_virtual_keyboard_v1_key(kb->vkbd, time, KEY_TAB,
                                         WL_KEYBOARD_KEY_STATE_PRESSED);
@@ -509,11 +518,15 @@ kbd_press_key(struct kbd *kb, struct key *k, uint32_t time)
         if (kb->mods & k->code) {
             if (kb->debug)
                 fprintf(stderr, "mod pressed\n");
-            zwp_virtual_keyboard_v1_key_mods(kb->vkbd, time, k->code, WL_KEYBOARD_KEY_STATE_PRESSED);
+            if (k->code == Shift)
+                kb->shift_keycode = k->shift_code;
+            if (k->code == Ctrl)
+                kb->ctrl_keycode = k->shift_code;
+            zwp_virtual_keyboard_v1_key_mods(kb, time, k->code, WL_KEYBOARD_KEY_STATE_PRESSED);
         } else {
             if (kb->debug)
                 fprintf(stderr, "mod released\n");
-            zwp_virtual_keyboard_v1_key_mods(kb->vkbd, time, k->code, WL_KEYBOARD_KEY_STATE_RELEASED);
+            zwp_virtual_keyboard_v1_key_mods(kb, time, k->code, WL_KEYBOARD_KEY_STATE_RELEASED);
         }
         if ((k->code == Shift) || (k->code == CapsLock)) {
             kbd_draw_layout(kb);
@@ -750,11 +763,10 @@ kbd_draw_layout(struct kbd *kb)
     if (kb->handle_height >= 8)
         drw_fill_rectangle(d, kb->schemes[1].text, (kb->w - grip_width) / 2,
                            (kb->handle_height - 4) / 2, grip_width, 4, 2);
-    if (kb->handle_height > 2 * KBD_KEY_BORDER && button_width > 2 * KBD_KEY_BORDER) {
-        struct key button = {"Hide", "Hide", 0, Dismiss, .scheme = 1,
-            .x = kb->w - button_width, .w = button_width, .h = kb->handle_height};
-        kbd_draw_key(kb, &button, None);
-    }
+    if (kb->handle_height >= 24 && button_width >= 24)
+        drw_draw_text(d, kb->schemes[1].text, kb->w - button_width, 0,
+                      button_width, kb->handle_height, 0, "⌄",
+                      kb->schemes[1].font_description);
 
     while (next_key->type != Last) {
         if ((next_key->type == Pad) || (next_key->type == EndRow)) {

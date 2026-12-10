@@ -76,6 +76,7 @@ static int32_t touch_id, left_margin, bottom_margin = 28;
 static int32_t drag_left, drag_bottom, drag_x, drag_y;
 static char *position_path;
 static uint32_t height, normal_height, landscape_height;
+static uint32_t dragbar_height = DRAG_HANDLE_HEIGHT;
 static int rounding = DEFAULT_ROUNDING;
 static bool hidden = false;
 static bool im_auto = false;
@@ -699,10 +700,12 @@ redimension_keyboard()
     uint32_t max_width = available_width > 48 ? available_width - 48 : 1;
     uint32_t wanted_width = custom_width ? custom_width : available_width * 0.78;
     keyboard.w = wanted_width < max_width ? wanted_width : max_width;
-    keyboard.handle_height = available_height / 4 < DRAG_HANDLE_HEIGHT ?
-                             available_height / 4 : DRAG_HANDLE_HEIGHT;
-    if (height > available_height / 2 - keyboard.handle_height)
-        height = available_height / 2 - keyboard.handle_height;
+    keyboard.handle_height = available_height / 4 < dragbar_height ?
+                             available_height / 4 : dragbar_height;
+    /* Allow six full-height rows on scaled tablet outputs. */
+    uint32_t max_height = available_height > 56 ? available_height - 28 : available_height;
+    if (height > max_height - keyboard.handle_height)
+        height = max_height - keyboard.handle_height;
     height += keyboard.handle_height;
     keyboard.h = height;
     keyboard.layout = &keyboard.layouts[layer];
@@ -844,6 +847,7 @@ usage(char *argv0)
     fprintf(stderr, "  --width [pixels]         - Custom fixed width in pixels\n");
     fprintf(stderr, "  --corner-radius [pixels] - Outer radius (default %d, 0 for square)\n", DEFAULT_CORNER_RADIUS);
     fprintf(stderr, "  --bg-alpha [0-255]       - Background opacity (default %d)\n", DEFAULT_BG_ALPHA);
+    fprintf(stderr, "  --dragbar-height [pixels] - Top touch bar height (default %d)\n", DRAG_HANDLE_HEIGHT);
     fprintf(stderr, "  --double-space-period    - Double tap space to insert period and space\n");
     fprintf(stderr, "  --non-exclusive    - Allow the keyboard to overlap "
                     "windows. Do not request an exclusive zone from the "
@@ -1281,6 +1285,16 @@ main(int argc, char **argv)
             } else {
                 dock_mode = DOCK_FULL;
                 width_ratio = 1.0;
+            }
+        } else if (!strcmp(argv[i], "--dragbar-height")) {
+            if (i >= argc - 1) {
+                usage(argv[0]);
+                exit(1);
+            }
+            dragbar_height = parse_appearance_option("--dragbar-height", argv[++i], INT32_MAX);
+            if (dragbar_height < DRAG_HANDLE_HEIGHT) {
+                fprintf(stderr, "--dragbar-height must be at least %d\n", DRAG_HANDLE_HEIGHT);
+                exit(1);
             }
         } else if (!strcmp(argv[i], "--corner-radius")) {
             if (i >= argc - 1) {

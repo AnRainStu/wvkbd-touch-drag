@@ -114,6 +114,7 @@ struct kbd {
 	bool shift_space_is_tab;
 	bool exclusive;
 	uint8_t mods;
+	uint32_t shift_keycode, ctrl_keycode;
 	uint8_t compose;
 	struct key *last_press;
 	struct key *last_swipe;
