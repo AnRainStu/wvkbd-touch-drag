@@ -1,5 +1,101 @@
 # wvkbd - On-screen keyboard for wlroots that sucks less
 
+## Touch-drag branch for niri
+
+Based on [wvkbd 0.21, commit `4ae7824`](https://github.com/jjsullivan5196/wvkbd/tree/4ae78249f39e1c9ce67a939d338aab2ad1e3d919).
+The `mobintl` keyboard keeps the upstream keys and layouts. This branch adds a
+touch-only grip above the keys, a centered initial position 28 logical pixels
+above the bottom of the usable area, and a `⌄` key in `simple` and `special`
+that closes the keyboard so the desktop launcher can reopen it. The default
+layer is `overlay`, the exclusive zone is zero, and keyboard interactivity is
+`none`. The grip does not send key events.
+
+### Using it on an ARM64 tablet
+
+Download `wvkbd-touch-drag-aarch64` and `SHA256SUMS` from the
+[release](https://github.com/AnRainStu/wvkbd-touch-drag/releases/latest). To verify
+just the binary, run `grep '  wvkbd-touch-drag-aarch64$' SHA256SUMS | sha256sum -c -`.
+From a terminal in the niri desktop session, check `uname -m` reports `aarch64`,
+then install alongside any existing keyboard:
+
+```sh
+install -Dm755 wvkbd-touch-drag-aarch64 "$HOME/.local/bin/wvkbd-touch-drag"
+ldd "$HOME/.local/bin/wvkbd-touch-drag"
+"$HOME/.local/bin/wvkbd-touch-drag" -H 248 -L 248 -l simple,special \
+  --landscape-layers simple,special --width 960 --corner-radius 20 -R 8 \
+  --fn 'Sans 17' --no-popup
+```
+
+Check that `ldd` shows no `not found` lines before launching. Close any running
+on-screen keyboard first. Omit `--auto` when using Fcitx5/Rime. To keep the
+existing desktop menu entry, point its **desktop-only** launcher at the new
+binary and keep its arguments; a user-local installation does not replace
+any login or system executable.
+
+1. Focus a text field. Touch the top grip, move up and sideways, then let go.
+   The keyboard should follow the finger, stay where released, and leave the
+   text field focused and the application window the same size. The grip
+   should produce no characters. Drag to an edge to check the clamp.
+2. Tap `⌄` and launch the same command again in the same desktop session.
+   Confirm it reopens at the dragged position, then drag it again.
+3. Type letters, use Shift and the symbol layer, then test a Rime conversion
+   in the same field. After a second close/reopen, check ordinary typing is
+   unaffected and no modifier remains held.
+
+The saved state is only two margins in
+`$XDG_RUNTIME_DIR/wvkbd-position.$WAYLAND_DISPLAY` (default socket name:
+`wayland-0`). This survives closing the keyboard but is session-local, so it
+is not guaranteed to survive logout or reboot. With the keyboard closed,
+remove that file to restore bottom-center placement. A nonstandard absolute
+Wayland socket path uses in-process position only.
+
+### niri support and limits
+
+The existing layer surface moves via `set_margin` for the bottom and left
+anchors, followed by `wl_surface.commit`. The protocol makes margins
+double-buffered. [niri 26.04](https://github.com/niri-wm/niri/blob/v26.04/src/handlers/layer_shell.rs)
+re-arranges layers on commit, and its [Smithay touch path](https://github.com/Smithay/smithay/blob/ff5fa7df392cecfba049ffed55cdaa4e98a8e7ef/src/input/touch/mod.rs#L585-L603)
+delivers motion relative to the origin at touch-down. No remap is needed for
+that path. On a compositor that positions only when mapping, a possible
+fallback is to remap once on release with the final margins; this branch
+does not implement that fallback or advertise other compositors as supported.
+Dragging is single-finger, touch-only, and within the initial output's usable
+area. Reopen after rotating the output or changing its usable area to refresh
+the bounds; there is no cross-output drag.
+
+**Verification:** clean upstream patch application, native margin arithmetic
+self-check, and AArch64 ELF cross-build were checked. Touch, focus, reopen and
+Fcitx5/Rime behavior for this build have not been tested on the tablet.
+
+### Rebuilding
+
+On Arch Linux ARM, use a C compiler, `make`, `pkgconf`, `wayland` (including
+`wayland-scanner`), `libxkbcommon`, `pango`, and `cairo`. From the branch source:
+
+```sh
+make wvkbd-mobintl
+cc -Wall -Wextra -Werror tests/drag.c -o /tmp/wvkbd-drag-check
+/tmp/wvkbd-drag-check
+```
+
+Alternatively, unpack the release's `wvkbd-0.21-upstream.tar.gz` and apply
+`patch -p1 < /absolute/path/to/wvkbd-touch-drag.patch` from the unpacked source
+directory. The patch includes the full source delta from the upstream commit.
+
+For a cross-build, use host Clang, LLD, LLVM tools, `make`, `pkgconf`, and
+`wayland-scanner`. Set `R` to an absolute Arch Linux ARM sysroot with glibc and
+GCC runtime/linker files, plus the headers, shared libraries, and `.pc` files
+for the dependencies above. Run in the patched source tree:
+
+```sh
+export PKG_CONFIG_SYSROOT_DIR="$R"
+export PKG_CONFIG_LIBDIR="$R/usr/lib/pkgconfig:$R/usr/share/pkgconfig"
+make CC="clang --target=aarch64-linux-gnu --sysroot=$R -fuse-ld=lld -rtlib=libgcc -B$R/usr/lib -L$R/usr/lib -Wl,-rpath-link,$R/usr/lib" wvkbd-mobintl
+llvm-strip --strip-debug -o wvkbd-touch-drag-aarch64 wvkbd-mobintl
+```
+
+The upstream documentation follows.
+
 <img src="https://raw.githubusercontent.com/jjsullivan5196/wvkbd/master/contrib/wvkbd-mobintl.jpg" width=300 /> <img src="https://raw.githubusercontent.com/jjsullivan5196/wvkbd/master/contrib/wvkbd-mobintl-cyrillic.jpg" width=300 />
 
 This project aims to deliver a minimal but practically usable implementation of a wlroots on-screen

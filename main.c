@@ -19,6 +19,7 @@
 
 #include "keyboard.h"
 #include "config.h"
+#include "drag.h"
 
 /* lazy die macro */
 #define die(...)                                                               \
@@ -70,6 +71,10 @@ static bool run_display = true;
 static int cur_x = -1, cur_y = -1;
 static bool cur_press = false;
 static struct kbd keyboard;
+static bool touch_active, dragging, position_saved;
+static int32_t touch_id, left_margin, bottom_margin = 28;
+static int32_t drag_left, drag_bottom, drag_x, drag_y;
+static char *position_path;
 static uint32_t height, normal_height, landscape_height;
 static int rounding = DEFAULT_ROUNDING;
 static bool hidden = false;
@@ -251,22 +256,96 @@ estrdup(const char *s)
     return p;
 }
 
+static void
+load_position(void)
+{
+    const char *runtime = getenv("XDG_RUNTIME_DIR");
+    const char *socket = getenv("WAYLAND_DISPLAY");
+    if (!socket)
+        socket = "wayland-0";
+    if (!runtime || runtime[0] != '/' || strchr(socket, '/'))
+        return;
+    size_t length = strlen(runtime) + strlen(socket) + sizeof("/wvkbd-position.");
+    position_path = malloc(length);
+    if (!position_path)
+        return;
+    snprintf(position_path, length, "%s/wvkbd-position.%s", runtime, socket);
+    FILE *file = fopen(position_path, "r");
+    if (file) {
+        long long left, bottom;
+        char extra;
+        if (fscanf(file, "%10lld,%10lld %c", &left, &bottom, &extra) == 2 &&
+            left >= 0 && left <= INT32_MAX && bottom >= 0 && bottom <= INT32_MAX) {
+            left_margin = left;
+            bottom_margin = bottom;
+            position_saved = true;
+        }
+        fclose(file);
+    }
+}
+
+static void
+save_position(void)
+{
+    if (left_margin == drag_left && bottom_margin == drag_bottom)
+        return;
+    position_saved = true;
+    if (!position_path)
+        return;
+    size_t length = strlen(position_path) + sizeof(".XXXXXX");
+    char *temporary = malloc(length);
+    if (!temporary)
+        return;
+    snprintf(temporary, length, "%s.XXXXXX", position_path);
+    int fd = mkstemp(temporary);
+    if (fd >= 0) {
+        FILE *file = fdopen(fd, "w");
+        if (file) {
+            bool written = fprintf(file, "%d,%d\n", left_margin, bottom_margin) > 0;
+            if (fclose(file) == 0 && written)
+                rename(temporary, position_path);
+        } else {
+            close(fd);
+        }
+        unlink(temporary);
+    }
+    free(temporary);
+}
+
+static void
+set_position(void)
+{
+    zwlr_layer_surface_v1_set_margin(layer_surface, 0, 0, bottom_margin, left_margin);
+}
+
 void
 wl_touch_down(void *data, struct wl_touch *wl_touch, uint32_t serial,
               uint32_t time, struct wl_surface *surface, int32_t id,
               wl_fixed_t x, wl_fixed_t y)
 {
-    if(!layer_surface_configured || !popup_xdg_surface_configured) {
+    if (!layer_surface_configured || !popup_xdg_surface_configured ||
+        surface != draw_surf.surf || touch_active) {
         return;
     }
 
     struct key *next_key;
-    uint32_t touch_x, touch_y;
+    int32_t touch_x = wl_fixed_to_int(x);
+    int32_t touch_y = wl_fixed_to_int(y);
 
-    touch_x = wl_fixed_to_int(x);
-    touch_y = wl_fixed_to_int(y);
-
+    touch_active = true;
+    touch_id = id;
+    cur_press = false;
     kbd_unpress_key(&keyboard, time);
+
+    if (touch_y >= 0 && touch_y < (int32_t)keyboard.handle_height) {
+        dragging = true;
+        drag_x = touch_x;
+        drag_y = touch_y;
+        drag_left = left_margin;
+        drag_bottom = bottom_margin;
+        kbd_clear_last_popup(&keyboard);
+        return;
+    }
 
     next_key = kbd_get_key(&keyboard, touch_x, touch_y);
     if (next_key) {
@@ -282,18 +361,38 @@ void
 wl_touch_up(void *data, struct wl_touch *wl_touch, uint32_t serial,
             uint32_t time, int32_t id)
 {
-    if(!layer_surface_configured || !popup_xdg_surface_configured) {
+    if (!touch_active || id != touch_id) {
         return;
     }
-
-    kbd_release_key(&keyboard, time);
+    touch_active = false;
+    if (dragging) {
+        dragging = false;
+        save_position();
+    } else {
+        kbd_release_key(&keyboard, time);
+    }
 }
 
 void
 wl_touch_motion(void *data, struct wl_touch *wl_touch, uint32_t time,
                 int32_t id, wl_fixed_t x, wl_fixed_t y)
 {
-    if(!layer_surface_configured || !popup_xdg_surface_configured) {
+    if (!layer_surface_configured || !touch_active || id != touch_id) {
+        return;
+    }
+
+    if (dragging) {
+        /* shortcut: assumes niri/Smithay's fixed grab origin; revisit for other compositors. */
+        int32_t left = clamp_margin((int64_t)drag_left + wl_fixed_to_int(x) - drag_x,
+                                    available_width, keyboard.w);
+        int32_t bottom = clamp_margin((int64_t)drag_bottom - wl_fixed_to_int(y) + drag_y,
+                                      available_height, keyboard.h);
+        if (left != left_margin || bottom != bottom_margin) {
+            left_margin = left;
+            bottom_margin = bottom;
+            set_position();
+            wl_surface_commit(draw_surf.surf);
+        }
         return;
     }
 
@@ -313,11 +412,16 @@ wl_touch_frame(void *data, struct wl_touch *wl_touch)
 void
 wl_touch_cancel(void *data, struct wl_touch *wl_touch)
 {
-    if(!layer_surface_configured || !popup_xdg_surface_configured) {
+    if (!touch_active) {
         return;
     }
-
-    kbd_release_key(&keyboard, 0);
+    touch_active = false;
+    if (dragging) {
+        dragging = false;
+        save_position();
+    } else {
+        kbd_release_key(&keyboard, monotime() + keyboard.last_press_offset);
+    }
 }
 
 void
@@ -337,6 +441,8 @@ wl_pointer_enter(void *data, struct wl_pointer *wl_pointer, uint32_t serial,
                  struct wl_surface *surface, wl_fixed_t surface_x,
                  wl_fixed_t surface_y)
 {
+    cur_x = wl_fixed_to_int(surface_x);
+    cur_y = wl_fixed_to_int(surface_y);
 }
 
 void
@@ -357,7 +463,7 @@ wl_pointer_motion(void *data, struct wl_pointer *wl_pointer, uint32_t time,
     cur_x = wl_fixed_to_int(surface_x);
     cur_y = wl_fixed_to_int(surface_y);
 
-    if (cur_press) {
+    if (cur_press && !touch_active) {
         kbd_motion_key(&keyboard, time, cur_x, cur_y);
     }
 }
@@ -366,12 +472,17 @@ void
 wl_pointer_button(void *data, struct wl_pointer *wl_pointer, uint32_t serial,
                   uint32_t time, uint32_t button, uint32_t state)
 {
-    if(!layer_surface_configured || !popup_xdg_surface_configured) {
+    if (!layer_surface_configured || !popup_xdg_surface_configured || touch_active) {
         return;
     }
 
     struct key *next_key;
     cur_press = state == WL_POINTER_BUTTON_STATE_PRESSED;
+
+    if (cur_press && cur_y < (int)keyboard.handle_height) {
+        cur_press = false;
+        return;
+    }
 
     if (cur_press) {
         kbd_unpress_key(&keyboard, time);
@@ -379,7 +490,7 @@ wl_pointer_button(void *data, struct wl_pointer *wl_pointer, uint32_t serial,
         kbd_release_key(&keyboard, time);
     }
 
-    if (cur_press && cur_x >= 0 && cur_y >= 0) {
+    if (cur_press && cur_x >= 0) {
         next_key = kbd_get_key(&keyboard, cur_x, cur_y);
         if (next_key) {
             kbd_press_key(&keyboard, next_key, time);
@@ -395,7 +506,7 @@ void
 wl_pointer_axis(void *data, struct wl_pointer *wl_pointer, uint32_t time,
                 uint32_t axis, wl_fixed_t value)
 {
-    if(!layer_surface_configured || !popup_xdg_surface_configured) {
+    if (!layer_surface_configured || !popup_xdg_surface_configured || touch_active) {
         return;
     }
 
@@ -424,6 +535,7 @@ seat_handle_capabilities(void *data, struct wl_seat *wl_seat,
         }
     } else {
         if (touch != NULL) {
+            wl_touch_cancel(NULL, touch);
             wl_touch_destroy(touch);
             touch = NULL;
         }
@@ -578,13 +690,14 @@ redimension_keyboard()
         height = normal_height;
     }
 
-    if (custom_width > 0) {
-        keyboard.w = custom_width;
-    } else if (dock_mode != DOCK_FULL) {
-        keyboard.w = (uint32_t)((double)available_width * width_ratio);
-    } else {
-        keyboard.w = available_width;
-    }
+    uint32_t max_width = available_width > 48 ? available_width - 48 : 1;
+    uint32_t wanted_width = custom_width ? custom_width : available_width * 0.78;
+    keyboard.w = wanted_width < max_width ? wanted_width : max_width;
+    keyboard.handle_height = available_height / 4 < DRAG_HANDLE_HEIGHT ?
+                             available_height / 4 : DRAG_HANDLE_HEIGHT;
+    if (height > available_height / 2 - keyboard.handle_height)
+        height = available_height / 2 - keyboard.handle_height;
+    height += keyboard.handle_height;
     keyboard.h = height;
     keyboard.layout = &keyboard.layouts[layer];
     keyboard.layer_index = 0;
@@ -613,6 +726,7 @@ layer_surface_configure(void *data, struct zwlr_layer_surface_v1 *surface,
 
     // Swallow useless events
     if (layer_surface_configured) {
+        zwlr_layer_surface_v1_ack_configure(surface, serial);
         return;
     };
     layer_surface_configured = true;
@@ -752,6 +866,8 @@ hide()
 
     // Ensure active keys are released, so they're not repeated infinitely.
     uint32_t time = (uint32_t) (monotime() + keyboard.last_press_offset);
+    wl_touch_cancel(NULL, touch);
+    cur_press = false;
     kbd_unpress_key(&keyboard, time);
 
     if (wfs_draw_surf) {
@@ -822,23 +938,17 @@ show()
     layer_surface = zwlr_layer_shell_v1_get_layer_surface(
         layer_shell, draw_surf.surf, current_output_data, layer, namespace);
 
-    anchor = ZWLR_LAYER_SURFACE_V1_ANCHOR_BOTTOM;
-    uint32_t req_w = 0;
-    if (dock_mode == DOCK_LEFT) {
-        anchor |= ZWLR_LAYER_SURFACE_V1_ANCHOR_LEFT;
-        req_w = keyboard.w;
-    } else if (dock_mode == DOCK_RIGHT) {
-        anchor |= ZWLR_LAYER_SURFACE_V1_ANCHOR_RIGHT;
-        req_w = keyboard.w;
-    } else {
-        anchor |= ZWLR_LAYER_SURFACE_V1_ANCHOR_LEFT | ZWLR_LAYER_SURFACE_V1_ANCHOR_RIGHT;
-        req_w = 0;
+    anchor = ZWLR_LAYER_SURFACE_V1_ANCHOR_BOTTOM | ZWLR_LAYER_SURFACE_V1_ANCHOR_LEFT;
+    if (!position_saved) {
+        left_margin = available_width > keyboard.w ? (available_width - keyboard.w) / 2 : 0;
+        bottom_margin = 28;
     }
-    zwlr_layer_surface_v1_set_size(layer_surface, req_w, height);
+    left_margin = clamp_margin(left_margin, available_width, keyboard.w);
+    bottom_margin = clamp_margin(bottom_margin, available_height, keyboard.h);
+    zwlr_layer_surface_v1_set_size(layer_surface, keyboard.w, height);
     zwlr_layer_surface_v1_set_anchor(layer_surface, anchor);
-    if (keyboard.exclusive) {
-        zwlr_layer_surface_v1_set_exclusive_zone(layer_surface, height);
-    }
+    zwlr_layer_surface_v1_set_exclusive_zone(layer_surface, 0);
+    set_position();
     zwlr_layer_surface_v1_set_keyboard_interactivity(layer_surface, false);
     zwlr_layer_surface_v1_add_listener(layer_surface, &layer_surface_listener,
                                        NULL);
@@ -1273,6 +1383,7 @@ main(int argc, char **argv)
             pango_font_description_from_string(schemes[i].font);
     }
 
+    load_position();
     if (!hidden)
         show();
 
@@ -1302,7 +1413,7 @@ main(int argc, char **argv)
         die("Failed to get signalfd: %d\n", errno);
     }
 
-    while (run_display) {
+    while (run_display && !keyboard.dismiss) {
         wl_display_flush(display);
         poll(fds, 2, -1);
 
@@ -1331,11 +1442,18 @@ main(int argc, char **argv)
         }
     }
 
+    if (keyboard.dismiss) {
+        hide();
+        kbd_clear_modifiers(&keyboard, monotime() + keyboard.last_press_offset);
+        wl_display_flush(display);
+    }
+
     if (fc_font_pattern) {
         free((void *)fc_font_pattern);
         for (i = 0; i < countof(schemes); i++)
             schemes[i].font = NULL;
     }
 
+    free(position_path);
     return 0;
 }

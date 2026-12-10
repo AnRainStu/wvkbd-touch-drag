@@ -25,6 +25,7 @@ enum key_type {
 	Compose,   // Compose modifier key, switches to a specific associated layout
 	           // upon next keypress
 	EndRow,    // Incidates the end of a key row
+	Dismiss,   // Close the floating keyboard
 	Last,      // Indicated the end of a layout
 };
 
@@ -94,6 +95,7 @@ struct layout {
 };
 
 struct kbd {
+	bool dismiss;
 	bool debug;
 	bool show_popup;
 	bool show_highlight;
@@ -104,6 +106,7 @@ struct kbd {
 	bool print;
 	bool print_intersect;
 	uint32_t w, h;
+	uint32_t handle_height;
 	int corner_radius;
 	double scale;
 	double preferred_scale, preferred_fractional_scale;
@@ -139,10 +142,11 @@ void draw_over_inset(struct drwsurf *ds, uint32_t x, uint32_t y, uint32_t width,
 
 void kbd_init(struct kbd *kb, struct layout *layouts,
               char *layer_names_list, char *landscape_layer_names_list);
-void kbd_init_layout(struct layout *l, uint32_t width, uint32_t height);
+void kbd_init_layout(struct layout *l, uint32_t width, uint32_t height, uint32_t top);
 struct key *kbd_get_key(struct kbd *kb, uint32_t x, uint32_t y);
 size_t kbd_get_layer_index(struct kbd *kb, struct layout *l);
 void kbd_unpress_key(struct kbd *kb, uint32_t time);
+void kbd_clear_modifiers(struct kbd *kb, uint32_t time);
 void kbd_release_key(struct kbd *kb, uint32_t time);
 void kbd_motion_key(struct kbd *kb, uint32_t time, uint32_t x, uint32_t y);
 void kbd_press_key(struct kbd *kb, struct key *k, uint32_t time);

@@ -205,9 +205,9 @@ kbd_init(struct kbd *kb, struct layout *layouts, char *layer_names_list,
 }
 
 void
-kbd_init_layout(struct layout *l, uint32_t width, uint32_t height)
+kbd_init_layout(struct layout *l, uint32_t width, uint32_t height, uint32_t top)
 {
-    uint32_t x = 0, y = 0;
+    uint32_t x = 0, y = top;
     uint8_t rows = kbd_get_rows(l);
 
     l->keyheight = height / rows;
@@ -292,6 +292,14 @@ zwp_virtual_keyboard_v1_key_mods(struct zwp_virtual_keyboard_v1 *vkbd, uint32_t 
         zwp_virtual_keyboard_v1_key(vkbd, time, KEY_LEFTMETA, state);
     if ((mods & AltGr) == AltGr)
         zwp_virtual_keyboard_v1_key(vkbd, time, KEY_RIGHTALT, state);
+}
+
+void
+kbd_clear_modifiers(struct kbd *kb, uint32_t time)
+{
+    zwp_virtual_keyboard_v1_key_mods(kb->vkbd, time, kb->mods, WL_KEYBOARD_KEY_STATE_RELEASED);
+    zwp_virtual_keyboard_v1_modifiers(kb->vkbd, 0, 0, 0, 0);
+    kb->mods = 0;
 }
 
 void
@@ -417,6 +425,10 @@ kbd_motion_key(struct kbd *kb, uint32_t time, uint32_t x, uint32_t y)
 void
 kbd_press_key(struct kbd *kb, struct key *k, uint32_t time)
 {
+    if (k->type == Dismiss) {
+        kb->dismiss = true;
+        return;
+    }
     if ((kb->compose == 1) && (k->type != Compose) && (k->type != Mod)) {
         if ((k->type == NextLayer) || (k->type == BackLayer) ||
             ((k->type == Code) && (k->code == KEY_SPACE))) {
@@ -715,6 +727,11 @@ kbd_draw_layout(struct kbd *kb)
         drw_fill_rectangle(d, kb->schemes[0].bg, 0, 0, kb->w, kb->h, 0);
     }
 
+    uint32_t grip_width = kb->w < 80 ? kb->w : 80;
+    if (kb->handle_height >= 8)
+        drw_fill_rectangle(d, kb->schemes[1].text, (kb->w - grip_width) / 2,
+                           (kb->handle_height - 4) / 2, grip_width, 4, 2);
+
     while (next_key->type != Last) {
         if ((next_key->type == Pad) || (next_key->type == EndRow)) {
             next_key++;
@@ -747,7 +764,8 @@ kbd_resize(struct kbd *kb, struct layout *layouts, uint8_t layoutcount)
                 fprintf(stderr, "Initialising unnamed layout %d, keymap %s\n",
                         i, layouts[i].keymap_name);
         }
-        kbd_init_layout(&layouts[i], kb->w, kb->h);
+        kbd_init_layout(&layouts[i], kb->w, kb->h - kb->handle_height,
+                        kb->handle_height);
     }
     kbd_draw_layout(kb);
 }

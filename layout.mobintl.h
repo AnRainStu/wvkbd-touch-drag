@@ -368,6 +368,7 @@ static struct key keys_special[] = {
 
   {"Abc", "Abc", 1.0, BackLayer, .scheme = 1},
   {"⌨͕", "⌨͔", 1.0, NextLayer, .scheme = 1},
+  {"⌄", "⌄", 1.0, Dismiss, .scheme = 1},
   {",", "'", 1.0, Code, KEY_COMMA, &layouts[ComposeMath]},
   {"", "Tab", 4.0, Code, KEY_SPACE},
   {".", "?", 1.0, Code, KEY_DOT, &layouts[ComposePunctuation]},
@@ -474,6 +475,7 @@ static struct key keys_simple[] = {
   {"", "Tab", 3.0, Code, KEY_SPACE},
   {".", "?", 1.0, Code, KEY_DOT, &layouts[ComposePunctuation]},
   {"Enter", "Enter", 1.5, Code, KEY_ENTER, .scheme = 1},
+  {"⌄", "⌄", 1.0, Dismiss, .scheme = 1},
 
   /* end of layout */
   {"", "", 0.0, Last},
