@@ -252,8 +252,7 @@ kbd_get_row_length(struct key *k)
 static uint32_t
 hide_button_width(const struct kbd *kb)
 {
-    uint32_t wanted = kb->handle_height > DRAG_HANDLE_HEIGHT ? kb->handle_height : DRAG_HANDLE_HEIGHT;
-    return kb->w / 3 < wanted ? kb->w / 3 : wanted;
+    return kb->w / 2 < kb->handle_height ? kb->w / 2 : kb->handle_height;
 }
 
 bool
@@ -769,11 +768,11 @@ kbd_draw_layout(struct kbd *kb)
     drw_fill_rectangle(d, kb->schemes[0].bg, 0, 0, kb->w, kb->h, 0);
 
     uint32_t button_width = hide_button_width(kb);
-    uint32_t grip_width = kb->w - 2 * button_width;
-    if (grip_width > 80)
-        grip_width = 80;
+    uint32_t drag_width = kb->w - button_width;
+    uint32_t grip_width = MIN(80, drag_width);
+    uint32_t grip_x = MIN((kb->w - grip_width) / 2, drag_width - grip_width);
     if (kb->handle_height >= 8)
-        drw_fill_rectangle(d, kb->schemes[1].text, (kb->w - grip_width) / 2,
+        drw_fill_rectangle(d, kb->schemes[1].text, grip_x,
                            (kb->handle_height - 4) / 2, grip_width, 4, 2);
     if (kb->handle_height >= 24 && button_width >= 24)
         drw_draw_text(d, kb->schemes[1].text, kb->w - button_width, 0,
@@ -817,7 +816,6 @@ kbd_resize(struct kbd *kb, struct layout *layouts, uint8_t layoutcount)
     if (radius > (int)(kb->w / 4))
         radius = kb->w / 4;
     drwsurf_resize(kb->surf, kb->w, kb->h, kb->scale, radius);
-    drwsurf_resize(kb->popup_surf, kb->w, kb->h * 2, kb->scale, 0);
     for (int i = 0; i < layoutcount; i++) {
         if (kb->debug) {
             if (layouts[i].name)

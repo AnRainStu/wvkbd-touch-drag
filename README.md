@@ -15,13 +15,13 @@ layer is `overlay`, the exclusive zone is zero, and keyboard interactivity is
 
 ### Using it on an ARM64 tablet
 
-Download `wvkbd-touch-drag-0.21-5-aarch64.pkg.tar.zst` and `SHA256SUMS` from
-[v0.21-touch-drag.5](https://github.com/AnRainStu/wvkbd-touch-drag/releases/tag/v0.21-touch-drag.5).
+Download `wvkbd-touch-drag-0.21-6-aarch64.pkg.tar.zst` and `SHA256SUMS` from
+[v0.21-touch-drag.6](https://github.com/AnRainStu/wvkbd-touch-drag/releases/tag/v0.21-touch-drag.6).
 On Arch Linux ARM (`uname -m` reports `aarch64`), verify and install:
 
 ```sh
-grep '  wvkbd-touch-drag-0.21-5-aarch64.pkg.tar.zst$' SHA256SUMS | sha256sum -c - &&
-  sudo pacman -U ./wvkbd-touch-drag-0.21-5-aarch64.pkg.tar.zst
+grep '  wvkbd-touch-drag-0.21-6-aarch64.pkg.tar.zst$' SHA256SUMS | sha256sum -c - &&
+  sudo pacman -U ./wvkbd-touch-drag-0.21-6-aarch64.pkg.tar.zst
 ```
 
 After a successful install, launch it from the niri desktop:
@@ -35,7 +35,7 @@ on-screen keyboard. The release has SHA-256 checksums and no package signature;
 leave your pacman policy in place. The package owns only its two named commands
 and license files. It neither conflicts with nor provides/replaces upstream
 `wvkbd` because it does not install any of its paths. It does not migrate a
-manual installation. Installing 0.21-5 upgrades 0.21-4 in place. In an existing
+manual installation. Installing 0.21-6 upgrades 0.21-5 in place. In an existing
 desktop launcher, use the absolute command above and remove old `simple,special`
 layer selections and fixed size flags such as `-H 540 -L 540` if you want the
 saved touch size to take precedence on the next launch.
@@ -77,23 +77,24 @@ before and still 12px above the minimum 1u target on a typical output.
 
 | 2048×1280 logical usable output, aspect 1.0 | Whole panel | 1u hit area |
 | --- | ---: | ---: |
-| Default | 1244×524 | 72×72 |
-| Minimum | 1052×452 | 60×60 |
-| Maximum | 1996×806 | 119×119 |
+| Default | 1244×480 | 72×72 |
+| Minimum | 1052×408 | 60×60 |
+| Maximum | 1996×762 | 119×119 |
 
 Panel width is 16 times the rounded 1u width plus the resize gutter (92px
 on typical outputs). Height is six rows plus the header. The size fits the
 usable area with 48px horizontal allowance and an initial 28px bottom gap
 on normal outputs. On a smaller output the whole key area scales down, even
-below 60px if necessary; controls can also shrink on very small outputs.
+below 60px if necessary. Outputs too small to fit the keys and 44px touch
+controls are reported.
 For example, if 2048×1280 is the physical mode rather than the logical one,
-at scale 1.6667 the approximate 1229×768 logical output fits a 1180×500
+at scale 1.6667 the approximate 1229×768 logical output fits a 1180×456
 panel with 68×68 keys, without removing any keys.
 
 ### Resizing and startup priority
 
-Touch the **↘** at lower right and drag in or out with one finger. The new
-size applies on release and preserves the aspect ratio. The handle is in
+Touch the **↘** at lower right and drag in or out with one finger. The panel
+resizes as you drag, preserving the aspect ratio, and saves on release. The handle is in
 its own 92×92 logical target on normal outputs. It does not overlap the
 keys, top grip, or close arrow. Key labels scale with the rows; long labels
 shrink further to fit their keycaps.
@@ -104,7 +105,7 @@ shrink further to fit their keycaps.
 | `-H N` / `-L N` | Set the portrait / landscape key-area height; last applicable height flag wins |
 | `--width N` | Requested whole-panel width, including gutter; when both width and a height are set, the smaller scale wins |
 | `--key-aspect R` | 1u width ÷ height before pixel rounding; 0.5–2.0, default 1.0 |
-| `--dragbar-height N` | Header height, default and minimum request 92px |
+| `--dragbar-height N` | Header height, default 48px, minimum 44px; use `92` for the previous height |
 | `--bg-alpha N` | Panel background alpha, default 217/255 |
 | `--corner-radius N` | Outer panel radius, default 20px |
 
@@ -129,11 +130,12 @@ the mobile executable keeps its existing layout sizing.
   `--corner-radius 0` for square corners. The effective radius is limited by
   the header height and window size. The visual corners are transparent; the
   layer-shell input area is still rectangular.
-- `--dragbar-height 92` is the default and minimum requested height. The
-  **⌄** arrow has a 92×92 logical-pixel target at 2048×1280, with only the
-  glyph painted (no keycap). Drag from the rest of the header. On very small
-  outputs the header is capped at one quarter of usable height and the
-  close target at one third of panel width.
+- The default header is 48 logical pixels high, 44px shorter than in 0.21-5.
+  At 2048×1280, the **⌄** target is 48×48 and the adjacent drag area is
+  1196×48. The arrow has no painted keycap. Both touch targets stay at least
+  44×44; on small outputs the header height is capped at a quarter of the
+  usable height (with a 44px floor) and the arrow width at half the panel
+  width. Use `--dragbar-height 92` to restore the previous header.
 
 1. Focus a text field. Touch the top grip, move up and sideways, then let go.
    The keyboard should follow the finger, stay where released, and leave the
@@ -158,8 +160,10 @@ The existing layer surface moves via `set_margin` for the bottom and left
 anchors, followed by `wl_surface.commit`. The protocol makes margins
 double-buffered. [niri 26.04](https://github.com/niri-wm/niri/blob/v26.04/src/handlers/layer_shell.rs)
 re-arranges layers on commit, and its [Smithay touch path](https://github.com/Smithay/smithay/blob/ff5fa7df392cecfba049ffed55cdaa4e98a8e7ef/src/input/touch/mod.rs#L585-L603)
-delivers motion relative to the origin at touch-down. No remap is needed for
-that path. On a compositor that positions only when mapping, a possible
+delivers motion relative to the origin at touch-down. Moves and resizes
+coalesce touch motion using surface frame callbacks. Resizing commits the new
+layer size, margins and rendered buffer together on the existing surface.
+Moving commits margins without redrawing. On a compositor that positions only when mapping, a possible
 fallback is to remap once on release with the final margins; this branch
 does not implement that fallback or advertise other compositors as supported.
 Dragging is single-finger, touch-only, and within the initial output's usable
@@ -170,9 +174,9 @@ the bounds; there is no cross-output drag.
 `makepkg` and `pacman -U` in an isolated Arch Linux ARM userland on x86-64.
 The six-row geometry and all 81 key centers were checked. Render checks
 covered square keycaps, the header control, opacity and transparent corners.
-Synthetic touch in nested niri exercised both resize limits, the independent
-close target, restoring position and size across relaunches, CLI precedence,
-malformed state, and focus retention.
+Synthetic touch in nested niri exercised live move and resize before release,
+both resize limits, restoring position and size, both header heights,
+and focus retention.
 Physical touch, scaling and Fcitx5/Rime behavior remain to be tested on-device.
 
 ### Rebuilding

@@ -52,7 +52,8 @@ can be patched to add new features.
 	Desktop 1u key width-to-height ratio, from 0.5 to 2.0 (default 1.0).
 
 *--dragbar-height* _pixels_
-	Requested top touch bar height (default and minimum request 92).
+	Requested top touch bar height (default 48, minimum 44). Use 92 for
+	the previous height.
 
 *--fn* _font_
 	set font and size (e.g. DejaVu Sans 20)

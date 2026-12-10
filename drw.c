@@ -1,3 +1,5 @@
+#include <stdio.h>
+#include <stdlib.h>
 #include <sys/mman.h>
 #include <unistd.h>
 #include <wayland-client.h>
@@ -21,13 +23,6 @@ void drwsurf_handle_frame_cb(void* data, struct wl_callback* callback,
     struct drwsurf *ds = data;
     wl_callback_destroy(ds->frame_cb);
     ds->frame_cb = NULL;
-
-    cairo_rectangle_int_t r = {0};
-    for (int i = 0; i < cairo_region_num_rectangles(ds->damage); i++) {
-        cairo_region_get_rectangle(ds->damage, i, &r);
-        wl_surface_damage(ds->surf, r.x, r.y, r.width, r.height);
-    };
-    cairo_region_subtract(ds->damage, ds->damage);
 
     drwsurf_attach(ds);
 }
@@ -58,6 +53,11 @@ void drwsurf_damage(struct drwsurf *ds, uint32_t x, uint32_t y, uint32_t w, uint
 void
 drwsurf_resize(struct drwsurf *ds, uint32_t w, uint32_t h, double s, int radius)
 {
+    if (ds->frame_cb) {
+        wl_callback_destroy(ds->frame_cb);
+        ds->frame_cb = NULL;
+    }
+    ds->attached = false;
     ds->scale = s;
     ds->width = ceil(w * s);
     ds->height = ceil(h * s);
@@ -71,8 +71,10 @@ drwsurf_resize(struct drwsurf *ds, uint32_t w, uint32_t h, double s, int radius)
 
     ds->released = true;
 
-    setup_buffer(ds, ds->back_buffer);
-    setup_buffer(ds, ds->display_buffer);
+    if (setup_buffer(ds, ds->back_buffer) || setup_buffer(ds, ds->display_buffer)) {
+        fputs("Could not allocate keyboard drawing buffers\n", stderr);
+        exit(1);
+    }
     if (radius > 0) {
         drw_clip_panel(ds->back_buffer->cairo, w, h, radius);
         drw_clip_panel(ds->display_buffer->cairo, w, h, radius);
@@ -111,6 +113,12 @@ drwsurf_backport(struct drwsurf *ds)
 void
 drwsurf_attach(struct drwsurf *ds)
 {
+    cairo_rectangle_int_t r;
+    for (int i = 0; i < cairo_region_num_rectangles(ds->damage); i++) {
+        cairo_region_get_rectangle(ds->damage, i, &r);
+        wl_surface_damage(ds->surf, r.x, r.y, r.width, r.height);
+    }
+    cairo_region_subtract(ds->damage, ds->damage);
     wl_surface_attach(ds->surf, ds->back_buffer->buf, 0, 0);
     wl_surface_commit(ds->surf);
     ds->released = false;

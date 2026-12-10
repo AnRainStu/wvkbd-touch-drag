@@ -14,6 +14,7 @@
 #include <sys/file.h>
 #include <sys/mman.h>
 #include <sys/signalfd.h>
+#include <time.h>
 #include <poll.h>
 #include <unistd.h>
 #include <wayland-client-protocol.h>
@@ -76,16 +77,18 @@ static bool touch_active, dragging, position_saved;
 static int32_t touch_id, left_margin, bottom_margin = 28;
 static int32_t drag_left, drag_bottom, drag_x, drag_y;
 static char *position_path;
-static uint32_t height, normal_height, landscape_height;
+static uint32_t normal_height, landscape_height;
 static uint32_t dragbar_height = DRAG_HANDLE_HEIGHT;
 static double key_aspect = 1.0;
-static bool resizing, resize_pending;
+static bool resizing, gesture_dirty, gesture_done;
+static struct wl_callback *gesture_frame;
+static uint32_t drag_height;
 #ifdef RESIZABLE_ANSI
 static bool aspect_defined;
 static uint32_t saved_height;
 #endif
 static uint32_t resized_height;
-static int32_t resize_dx, resize_dy;
+static int32_t drag_dx, drag_dy;
 static char *size_path;
 static int rounding = DEFAULT_ROUNDING;
 static bool hidden = false;
@@ -159,7 +162,7 @@ static void im_unavailable(void *data, struct zwp_input_method_v2 *zwp_input_met
 static void redimension_keyboard();
 static void show();
 static void hide();
-static void apply_resize(void);
+static void update_gesture(void);
 
 /* event handlers */
 static const struct zwp_input_method_v2_listener input_method_listener = {
@@ -394,7 +397,7 @@ wl_touch_down(void *data, struct wl_touch *wl_touch, uint32_t serial,
               wl_fixed_t x, wl_fixed_t y)
 {
     if (!layer_surface_configured || !popup_xdg_surface_configured ||
-        surface != draw_surf.surf || touch_active || resize_pending) {
+        surface != draw_surf.surf || touch_active || gesture_done) {
         return;
     }
 
@@ -406,12 +409,14 @@ wl_touch_down(void *data, struct wl_touch *wl_touch, uint32_t serial,
     touch_id = id;
     cur_press = false;
     kbd_unpress_key(&keyboard, time);
+    drag_x = touch_x;
+    drag_y = touch_y;
+    drag_left = left_margin;
+    drag_bottom = bottom_margin;
+    drag_height = keyboard.h;
 
     if (kbd_on_resize_handle(&keyboard, touch_x, touch_y)) {
         resizing = true;
-        drag_x = touch_x;
-        drag_y = touch_y;
-        resize_dx = resize_dy = 0;
         kbd_clear_last_popup(&keyboard);
         return;
     }
@@ -422,10 +427,6 @@ wl_touch_down(void *data, struct wl_touch *wl_touch, uint32_t serial,
             return;
         }
         dragging = true;
-        drag_x = touch_x;
-        drag_y = touch_y;
-        drag_left = left_margin;
-        drag_bottom = bottom_margin;
         kbd_clear_last_popup(&keyboard);
         return;
     }
@@ -448,15 +449,10 @@ wl_touch_up(void *data, struct wl_touch *wl_touch, uint32_t serial,
         return;
     }
     touch_active = false;
-    if (resizing) {
-        resizing = false;
-        resize_pending = resize_dx || resize_dy;
-    } else if (dragging) {
-        dragging = false;
-        save_position();
-    } else {
+    if (resizing || dragging)
+        gesture_done = true;
+    else
         kbd_release_key(&keyboard, time);
-    }
 }
 
 void
@@ -467,23 +463,11 @@ wl_touch_motion(void *data, struct wl_touch *wl_touch, uint32_t time,
         return;
     }
 
-    if (resizing) {
-        resize_dx = wl_fixed_to_int(x) - drag_x;
-        resize_dy = wl_fixed_to_int(y) - drag_y;
-        return;
-    }
-    if (dragging) {
+    if (resizing || dragging) {
         /* shortcut: assumes niri/Smithay's fixed grab origin; revisit for other compositors. */
-        int32_t left = clamp_margin((int64_t)drag_left + wl_fixed_to_int(x) - drag_x,
-                                    available_width, keyboard.w);
-        int32_t bottom = clamp_margin((int64_t)drag_bottom - wl_fixed_to_int(y) + drag_y,
-                                      available_height, keyboard.h);
-        if (left != left_margin || bottom != bottom_margin) {
-            left_margin = left;
-            bottom_margin = bottom;
-            set_position();
-            wl_surface_commit(draw_surf.surf);
-        }
+        drag_dx = wl_fixed_to_int(x) - drag_x;
+        drag_dy = wl_fixed_to_int(y) - drag_y;
+        gesture_dirty = true;
         return;
     }
 
@@ -507,11 +491,9 @@ wl_touch_cancel(void *data, struct wl_touch *wl_touch)
         return;
     }
     touch_active = false;
-    if (resizing) {
-        resizing = false;
-    } else if (dragging) {
-        dragging = false;
-        save_position();
+    if (resizing || dragging) {
+        gesture_dirty = false;
+        gesture_done = true;
     } else {
         kbd_release_key(&keyboard, monotime() + keyboard.last_press_offset);
     }
@@ -565,7 +547,7 @@ void
 wl_pointer_button(void *data, struct wl_pointer *wl_pointer, uint32_t serial,
                   uint32_t time, uint32_t button, uint32_t state)
 {
-    if (!layer_surface_configured || !popup_xdg_surface_configured || touch_active) {
+    if (!layer_surface_configured || !popup_xdg_surface_configured || touch_active || gesture_done) {
         return;
     }
 
@@ -777,6 +759,7 @@ redimension_keyboard()
     keyboard.landscape = available_width > available_height;
 
     enum layout_id layer;
+    uint32_t height;
     if (keyboard.landscape) {
         layer = keyboard.landscape_layers[0];
         height = landscape_height;
@@ -786,10 +769,11 @@ redimension_keyboard()
     }
 
     uint32_t max_width = available_width > 48 ? available_width - 48 : 1;
-    keyboard.handle_height = available_height / 4 < dragbar_height ?
-                             available_height / 4 : dragbar_height;
+    keyboard.handle_height = MIN(dragbar_height, MAX(MIN_DRAG_HANDLE_HEIGHT, available_height / 4));
     /* Allow six full-height rows on scaled tablet outputs. */
     uint32_t max_height = available_height > 56 ? available_height - 28 : available_height;
+    if (max_height <= keyboard.handle_height)
+        die("Output %ux%u is too small for the touch bar and keys\n", available_width, available_height);
 #ifdef RESIZABLE_ANSI
     uint32_t requested = height ? height : saved_height ? saved_height : KBD_PIXEL_HEIGHT;
     if (custom_width && !height)
@@ -809,10 +793,11 @@ redimension_keyboard()
     uint32_t wanted_width = custom_width ? custom_width : available_width * 0.78;
     keyboard.w = wanted_width < max_width ? wanted_width : max_width;
 #endif
+    if (keyboard.w < 2 * MIN_DRAG_HANDLE_HEIGHT)
+        die("Output %ux%u is too small for separate touch controls\n", available_width, available_height);
     if (height > max_height - keyboard.handle_height)
         height = max_height - keyboard.handle_height;
-    height += keyboard.handle_height;
-    keyboard.h = height;
+    keyboard.h = height + keyboard.handle_height;
     keyboard.layout = &keyboard.layouts[layer];
     keyboard.layer_index = 0;
     keyboard.prevlayout = keyboard.layout;
@@ -821,88 +806,20 @@ redimension_keyboard()
 }
 
 static void
-apply_resize(void)
+resize_popup(void)
 {
-    resize_pending = false;
-    if (!layer_surface || hidden || keyboard.dismiss)
-        return;
-    /* Project the drag onto the direction the corner can move at this aspect. */
-    double horizontal = ANSI_UNITS * key_aspect, vertical = ANSI_ROWS;
-    double delta = (resize_dx * horizontal + resize_dy * vertical) /
-                   (horizontal * horizontal + vertical * vertical);
-    int64_t requested = (int64_t)(keyboard.h - keyboard.handle_height) + lround(delta) * ANSI_ROWS;
-    struct ansi_size size = ansi_size_for(available_width > 48 ? available_width - 48 : 1,
-        (available_height > 56 ? available_height - 28 : available_height) - keyboard.handle_height,
-        0, requested > 0 ? requested : 1, key_aspect);
-    uint32_t new_height = size.unit_h * ANSI_ROWS;
-    if (new_height == keyboard.h - keyboard.handle_height)
-        return;
-    struct layout *layout = keyboard.layout, *previous = keyboard.prevlayout;
-    struct layout *last_abc = keyboard.last_abc_layout;
-    size_t index = keyboard.layer_index, abc_index = keyboard.last_abc_index;
-    int32_t new_bottom = clamp_margin((int64_t)bottom_margin + keyboard.h -
-                                      new_height - keyboard.handle_height,
-                                      available_height, new_height + keyboard.handle_height);
-    drag_left = left_margin;
-    drag_bottom = bottom_margin;
-    bottom_margin = new_bottom;
-    position_saved = true;
-    resized_height = new_height;
-    hide();
-    show();
-    keyboard.layout = layout;
-    keyboard.prevlayout = previous;
-    keyboard.last_abc_layout = last_abc;
-    keyboard.layer_index = index;
-    keyboard.last_abc_index = abc_index;
-    save_position();
-    save_size();
-}
-
-void
-layer_surface_configure(void *data, struct zwlr_layer_surface_v1 *surface,
-                        uint32_t serial, uint32_t w, uint32_t h)
-{
-    // Swallow events for old/destroyed surface
-    if (surface != layer_surface) {
-        zwlr_layer_surface_v1_ack_configure(surface, serial);
-        return;
-    };
-
-    // Not what we expected, or redimension, refresh and restart
-    if (keyboard.w != w || keyboard.h != h) {
-        zwlr_layer_surface_v1_ack_configure(surface, serial);
-        hide();
-        show();
-        return;
-    };
-
-    // Swallow useless events
-    if (layer_surface_configured) {
-        zwlr_layer_surface_v1_ack_configure(surface, serial);
-        return;
-    };
-    layer_surface_configured = true;
-
-    double scale = keyboard.preferred_scale;
-    if (keyboard.preferred_fractional_scale) {
-        scale = keyboard.preferred_fractional_scale;
+    if (popup_draw_surf.surf) {
+        xdg_popup_destroy(popup_xdg_popup);
+        if (popup_draw_surf_viewport)
+            wp_viewport_destroy(popup_draw_surf_viewport);
+        xdg_surface_destroy(popup_xdg_surface);
+        wl_surface_destroy(popup_draw_surf.surf);
     }
-
-    keyboard.scale = scale;
-    hidden = false;
-
-    if (wfs_mgr && viewporter) {
-        wp_viewport_set_destination(draw_surf_viewport, keyboard.w,
-                                    keyboard.h);
-    } else {
-        wl_surface_set_buffer_scale(draw_surf.surf, keyboard.scale);
-    }
-
+    drwsurf_resize(&popup_draw_surf, keyboard.w, keyboard.h * 2, keyboard.scale, 0);
     popup_draw_surf.surf = wl_compositor_create_surface(compositor);
-
-    xdg_positioner_set_size(popup_xdg_positioner, w, h * 2);
-    xdg_positioner_set_anchor_rect(popup_xdg_positioner, 0, -h, w, h * 2);
+    xdg_positioner_set_size(popup_xdg_positioner, keyboard.w, keyboard.h * 2);
+    xdg_positioner_set_anchor_rect(popup_xdg_positioner, 0, -(int32_t)keyboard.h,
+                                   keyboard.w, keyboard.h * 2);
 
     wl_surface_set_input_region(popup_draw_surf.surf, empty_region);
     popup_xdg_surface = xdg_wm_base_get_xdg_surface(wm_base, popup_draw_surf.surf);
@@ -920,11 +837,122 @@ layer_surface_configure(void *data, struct zwlr_layer_surface_v1 *surface,
     }
 
     wl_surface_commit(popup_draw_surf.surf);
+}
 
-    zwlr_layer_surface_v1_ack_configure(surface, serial);
-
+static void
+resize_drawing(void)
+{
+    if (draw_surf_viewport)
+        wp_viewport_set_destination(draw_surf_viewport, keyboard.w, keyboard.h);
+    else
+        wl_surface_set_buffer_scale(draw_surf.surf, keyboard.scale);
     kbd_resize(&keyboard, layouts, NumLayouts);
     drwsurf_attach(&draw_surf);
+}
+
+static void
+gesture_frame_done(void *data, struct wl_callback *callback, uint32_t time)
+{
+    wl_callback_destroy(callback);
+    gesture_frame = NULL;
+}
+
+static const struct wl_callback_listener gesture_frame_listener = {
+    .done = gesture_frame_done,
+};
+
+static void
+finish_gesture(bool refresh_popup)
+{
+    if (resizing && keyboard.h != drag_height) {
+        resized_height = keyboard.h - keyboard.handle_height;
+        if (refresh_popup && keyboard.show_popup)
+            resize_popup();
+        save_size();
+    }
+    save_position();
+    resizing = dragging = gesture_done = gesture_dirty = false;
+}
+
+static void
+update_gesture(void)
+{
+    struct timespec start;
+    if (keyboard.debug)
+        clock_gettime(CLOCK_MONOTONIC, &start);
+    bool size_changed = false;
+    int32_t left = left_margin, bottom = bottom_margin;
+    if (gesture_dirty && resizing) {
+        /* Project onto the corner's allowed direction, relative to touch-down. */
+        double horizontal = ANSI_UNITS * key_aspect, vertical = ANSI_ROWS;
+        double delta = (drag_dx * horizontal + drag_dy * vertical) /
+                       (horizontal * horizontal + vertical * vertical);
+        int64_t requested = drag_height - keyboard.handle_height + lround(delta) * ANSI_ROWS;
+        struct ansi_size size = ansi_size_for(available_width > 48 ? available_width - 48 : 1,
+            (available_height > 56 ? available_height - 28 : available_height) - keyboard.handle_height,
+            0, requested > 0 ? requested : 1, key_aspect);
+        uint32_t new_height = keyboard.handle_height + ANSI_ROWS * size.unit_h;
+        size_changed = new_height != keyboard.h;
+        keyboard.w = ANSI_UNITS * size.unit_w + size.gutter;
+        keyboard.h = new_height;
+        left = clamp_margin(drag_left, available_width, keyboard.w);
+        bottom = clamp_margin((int64_t)drag_bottom + drag_height - new_height,
+                              available_height, new_height);
+    } else if (gesture_dirty && dragging) {
+        left = clamp_margin((int64_t)drag_left + drag_dx, available_width, keyboard.w);
+        bottom = clamp_margin((int64_t)drag_bottom - drag_dy, available_height, keyboard.h);
+    }
+    gesture_dirty = false;
+
+    if (size_changed || left != left_margin || bottom != bottom_margin) {
+        left_margin = left;
+        bottom_margin = bottom;
+        set_position();
+        gesture_frame = wl_surface_frame(draw_surf.surf);
+        wl_callback_add_listener(gesture_frame, &gesture_frame_listener, NULL);
+        if (size_changed) {
+            zwlr_layer_surface_v1_set_size(layer_surface, keyboard.w, keyboard.h);
+            bool show_popup = keyboard.show_popup;
+            keyboard.show_popup = false;
+            resize_drawing();
+            keyboard.show_popup = show_popup;
+        } else {
+            wl_surface_commit(draw_surf.surf);
+        }
+        if (keyboard.debug) {
+            struct timespec end;
+            clock_gettime(CLOCK_MONOTONIC, &end);
+            double elapsed = (end.tv_sec - start.tv_sec) * 1000.0 +
+                             (end.tv_nsec - start.tv_nsec) / 1000000.0;
+            fprintf(stderr, "Gesture %s: %ux%u +%d,%d, %.3f ms\n",
+                    resizing ? "resize" : "move", keyboard.w, keyboard.h,
+                    left_margin, bottom_margin, elapsed);
+        }
+    }
+
+    if (gesture_done)
+        finish_gesture(true);
+}
+
+void
+layer_surface_configure(void *data, struct zwlr_layer_surface_v1 *surface,
+                        uint32_t serial, uint32_t w, uint32_t h)
+{
+    zwlr_layer_surface_v1_ack_configure(surface, serial);
+    if (surface != layer_surface || layer_surface_configured)
+        return;
+
+    if (keyboard.w != w || keyboard.h != h) {
+        hide();
+        show();
+        return;
+    }
+    layer_surface_configured = true;
+    keyboard.scale = keyboard.preferred_fractional_scale ?
+                     keyboard.preferred_fractional_scale : keyboard.preferred_scale;
+    hidden = false;
+    resize_popup();
+    resize_drawing();
 }
 
 void
@@ -999,7 +1027,8 @@ usage(char *argv0)
 #endif
     fprintf(stderr, "  --corner-radius [pixels] - Outer radius (default %d, 0 for square)\n", DEFAULT_CORNER_RADIUS);
     fprintf(stderr, "  --bg-alpha [0-255]       - Background opacity (default %d)\n", DEFAULT_BG_ALPHA);
-    fprintf(stderr, "  --dragbar-height [pixels] - Top touch bar height (default %d)\n", DRAG_HANDLE_HEIGHT);
+    fprintf(stderr, "  --dragbar-height [pixels] - Top touch bar height (default %d, minimum %d)\n",
+            DRAG_HANDLE_HEIGHT, MIN_DRAG_HANDLE_HEIGHT);
     fprintf(stderr, "  --double-space-period    - Double tap space to insert period and space\n");
     fprintf(stderr, "  --non-exclusive    - Allow the keyboard to overlap "
                     "windows. Do not request an exclusive zone from the "
@@ -1029,6 +1058,12 @@ hide()
     // Ensure active keys are released, so they're not repeated infinitely.
     uint32_t time = (uint32_t) (monotime() + keyboard.last_press_offset);
     wl_touch_cancel(NULL, touch);
+    if (gesture_done)
+        finish_gesture(false);
+    if (gesture_frame) {
+        wl_callback_destroy(gesture_frame);
+        gesture_frame = NULL;
+    }
     cur_press = false;
     kbd_unpress_key(&keyboard, time);
 
@@ -1114,7 +1149,7 @@ show()
     }
     left_margin = clamp_margin(left_margin, available_width, keyboard.w);
     bottom_margin = clamp_margin(bottom_margin, available_height, keyboard.h);
-    zwlr_layer_surface_v1_set_size(layer_surface, keyboard.w, height);
+    zwlr_layer_surface_v1_set_size(layer_surface, keyboard.w, keyboard.h);
     zwlr_layer_surface_v1_set_anchor(layer_surface, anchor);
     zwlr_layer_surface_v1_set_exclusive_zone(layer_surface, 0);
     set_position();
@@ -1198,7 +1233,7 @@ main(int argc, char **argv)
     char *layer_names_list = NULL, *landscape_layer_names_list = NULL;
     char *fc_font_pattern = NULL;
 #ifndef RESIZABLE_ANSI
-    height = landscape_height = KBD_PIXEL_LANDSCAPE_HEIGHT;
+    landscape_height = KBD_PIXEL_LANDSCAPE_HEIGHT;
     normal_height = KBD_PIXEL_HEIGHT;
 #endif
 
@@ -1468,8 +1503,8 @@ main(int argc, char **argv)
                 exit(1);
             }
             dragbar_height = parse_appearance_option("--dragbar-height", argv[++i], INT32_MAX);
-            if (dragbar_height < DRAG_HANDLE_HEIGHT) {
-                fprintf(stderr, "--dragbar-height must be at least %d\n", DRAG_HANDLE_HEIGHT);
+            if (dragbar_height < MIN_DRAG_HANDLE_HEIGHT) {
+                fprintf(stderr, "--dragbar-height must be at least %d\n", MIN_DRAG_HANDLE_HEIGHT);
                 exit(1);
             }
         } else if (!strcmp(argv[i], "--corner-radius")) {
@@ -1631,8 +1666,8 @@ main(int argc, char **argv)
 
         if (fds[WAYLAND_FD].revents & POLLIN)
             wl_display_dispatch(display);
-        if (resize_pending)
-            apply_resize();
+        if (layer_surface && (gesture_dirty ? !gesture_frame : gesture_done))
+            update_gesture();
         if (fds[WAYLAND_FD].revents & POLLERR) {
             die("Exceptional condition on wayland socket.\n");
         }

@@ -32,19 +32,20 @@ static void check_render(struct kbd *kb, unsigned scale)
     assert(pixel(image, 0, 0) == 0 && pixel(image, w - 1, 0) == 0);
     assert(pixel(image, 0, h - 1) == 0 && pixel(image, w - 1, h - 1) == 0);
     assert(pixel(image, w / 2, 3 * scale) >> 24 == DEFAULT_BG_ALPHA);
-    assert(pixel(image, w / 2, (DRAG_HANDLE_HEIGHT / 2) * scale) == UINT32_MAX); /* grip */
-    assert(pixel(image, w - 65 * scale, 20 * scale) >> 24 == DEFAULT_BG_ALPHA);
-    assert(pixel(image, 10 * scale, (DRAG_HANDLE_HEIGHT + 22) * scale) >> 24 == 255);
+    unsigned header = kb->handle_height;
+    assert(pixel(image, w / 2, (header / 2) * scale) == UINT32_MAX); /* grip */
+    assert(pixel(image, w - (header + 5) * scale, 20 * scale) >> 24 == DEFAULT_BG_ALPHA);
+    assert(pixel(image, 10 * scale, (header + 22) * scale) >> 24 == 255);
     unsigned unit = kb->layout->keyheight;
     unsigned border = KBD_KEY_BORDER;
     assert(pixel(image, (unit - border - 1) * scale,
-                 (DRAG_HANDLE_HEIGHT + unit / 2) * scale) >> 24 == 255);
+                 (header + unit / 2) * scale) >> 24 == 255);
     assert(pixel(image, (unit - border) * scale,
-                 (DRAG_HANDLE_HEIGHT + unit / 2) * scale) >> 24 == DEFAULT_BG_ALPHA);
+                 (header + unit / 2) * scale) >> 24 == DEFAULT_BG_ALPHA);
     assert(pixel(image, (unit / 2) * scale,
-                 (DRAG_HANDLE_HEIGHT + unit - border - 1) * scale) >> 24 == 255);
+                 (header + unit - border - 1) * scale) >> 24 == 255);
     assert(pixel(image, (unit / 2) * scale,
-                 (DRAG_HANDLE_HEIGHT + unit - border) * scale) >> 24 == DEFAULT_BG_ALPHA);
+                 (header + unit - border) * scale) >> 24 == DEFAULT_BG_ALPHA);
 
     pango_layout_set_text(buffer.layout, "↘", -1);
     assert(pango_layout_get_unknown_glyphs_count(buffer.layout) == 0);
@@ -52,8 +53,8 @@ static void check_render(struct kbd *kb, unsigned scale)
     pango_layout_set_text(buffer.layout, "⌄", -1);
     assert(pango_layout_get_unknown_glyphs_count(buffer.layout) == 0);
     unsigned left = w, right = 0, top = h, bottom = 0;
-    for (unsigned y = 0; y < DRAG_HANDLE_HEIGHT * scale; ++y) {
-        for (unsigned x = w - DRAG_HANDLE_HEIGHT * scale; x < w; ++x) {
+    for (unsigned y = 0; y < header * scale; ++y) {
+        for (unsigned x = w - header * scale; x < w; ++x) {
             if ((pixel(image, x, y) & 0xff) <= 64)
                 continue;
             if (x < left) left = x;
@@ -66,8 +67,8 @@ static void check_render(struct kbd *kb, unsigned scale)
     unsigned glyph_w = right - left + 1, glyph_h = bottom - top + 1;
     assert(glyph_w >= 5 * scale && glyph_w <= 24 * scale);
     assert(glyph_h >= 3 * scale && glyph_h <= 16 * scale);
-    printf("Arrow ink at %ux: %u x %u physical pixels (92 x 92 logical hit area)\n",
-           scale, glyph_w, glyph_h);
+    printf("Arrow ink at %ux: %u x %u physical pixels (%u x %u logical hit area)\n",
+           scale, glyph_w, glyph_h, header, header);
 
     g_object_unref(buffer.layout);
     cairo_region_destroy(surface.damage);
@@ -114,10 +115,10 @@ int main(void)
     assert(!kbd_on_resize_handle(&kb, width - 1, kb.h - 1));
     assert(!kbd_on_resize_handle(&kb, kb.w - 1, 0));
     assert(!kbd_get_key(&kb, kb.w - 1, kb.h - 1));
-    assert(DRAG_HANDLE_HEIGHT >= 92);
-    assert(kbd_on_hide_button(&kb, kb.w - 92, 0));
+    assert(DRAG_HANDLE_HEIGHT == 48 && DRAG_HANDLE_HEIGHT >= MIN_DRAG_HANDLE_HEIGHT);
+    assert(kbd_on_hide_button(&kb, kb.w - DRAG_HANDLE_HEIGHT, 0));
     assert(kbd_on_hide_button(&kb, kb.w - 1, DRAG_HANDLE_HEIGHT - 1));
-    assert(!kbd_on_hide_button(&kb, kb.w - 93, DRAG_HANDLE_HEIGHT / 2));
+    assert(!kbd_on_hide_button(&kb, kb.w - DRAG_HANDLE_HEIGHT - 1, DRAG_HANDLE_HEIGHT / 2));
     assert(kbd_on_hide_button(&kb, kb.w - 37, DRAG_HANDLE_HEIGHT / 2));
     assert(!kbd_on_hide_button(&kb, width / 2, DRAG_HANDLE_HEIGHT / 2));
     assert(!kbd_on_hide_button(&kb, kb.w - 37, DRAG_HANDLE_HEIGHT));
@@ -141,6 +142,13 @@ int main(void)
         }
         check_render(&kb, 1);
     }
+    kb.handle_height = 92;
+    kb.h = KBD_PIXEL_HEIGHT + kb.handle_height;
+    kb.w = width + RESIZE_HANDLE_SIZE;
+    kbd_init_layout(kb.layout, width, KBD_PIXEL_HEIGHT, kb.handle_height);
+    assert(kbd_on_hide_button(&kb, kb.w - 92, 91));
+    assert(!kbd_on_hide_button(&kb, kb.w - 93, 91));
+    check_render(&kb, 1);
     for (unsigned i = 0; i < sizeof(schemes) / sizeof(*schemes); ++i)
         pango_font_description_free(schemes[i].font_description);
     puts("75% ANSI: all 81 key centers hit, exact 72 x 72 units");
