@@ -52,6 +52,24 @@ static void check_render(struct kbd *kb, unsigned scale)
 
     pango_layout_set_text(buffer.layout, "⌄", -1);
     assert(pango_layout_get_unknown_glyphs_count(buffer.layout) == 0);
+    if (unit <= DEFAULT_MIN_KEY_SIZE) {
+        pango_layout_set_text(buffer.layout, "⌫⇧↵⇥⇪◆↑↓", -1);
+        assert(pango_layout_get_unknown_glyphs_count(buffer.layout) == 0);
+        /* Enter has visible ink entirely inside its cap at the compact minimum. */
+        const struct key *enter = kbd_get_key(kb, 13 * unit, header + 3 * unit + unit / 2);
+        assert(enter && enter->code == KEY_ENTER);
+        unsigned ink = 0;
+        for (unsigned y = enter->y * scale; y < (enter->y + enter->h) * scale; ++y) {
+            for (unsigned x = enter->x * scale; x < (enter->x + enter->w) * scale; ++x) {
+                if ((pixel(image, x, y) & 0xff) <= 64)
+                    continue;
+                ++ink;
+                assert(x >= (enter->x + border) * scale && x < (enter->x + enter->w - border) * scale);
+                assert(y >= (enter->y + border) * scale && y < (enter->y + enter->h - border) * scale);
+            }
+        }
+        assert(ink >= 8 * scale * scale);
+    }
     unsigned left = w, right = 0, top = h, bottom = 0;
     for (unsigned y = 0; y < header * scale; ++y) {
         for (unsigned x = w - header * scale; x < w; ++x) {
@@ -138,7 +156,7 @@ int main(void)
     }
     check_render(&kb, 1);
     check_render(&kb, 2);
-    const unsigned limits[] = {60, 125};
+    const unsigned limits[] = {SMALLEST_MIN_KEY_SIZE, DEFAULT_MIN_KEY_SIZE, 125};
     for (unsigned i = 0; i < sizeof(limits) / sizeof(*limits); ++i) {
         unsigned unit = limits[i];
         kb.w = ANSI_UNITS * unit;
@@ -148,8 +166,15 @@ int main(void)
         for (const struct key *k = keys_75; k->type != Last; ++k) {
             if (k->width == 1 && k->type != Pad)
                 assert(k->w == unit && k->h == unit);
+            if (k->type != Pad && k->type != EndRow) {
+                assert(k->w >= unit && k->h == unit);
+                assert(kbd_get_key(&kb, k->x, k->y) == k);
+                assert(kbd_get_key(&kb, k->x + k->w - 1, k->y + k->h - 1) == k);
+            }
         }
         check_render(&kb, 1);
+        if (unit <= DEFAULT_MIN_KEY_SIZE)
+            check_render(&kb, 2);
     }
     kb.handle_height = 92;
     kb.h = KBD_PIXEL_HEIGHT + kb.handle_height;
@@ -172,7 +197,7 @@ int main(void)
     assert(!kbd_on_dms_button(&kb, 44, 0));
     for (unsigned i = 0; i < sizeof(schemes) / sizeof(*schemes); ++i)
         pango_font_description_free(schemes[i].font_description);
-    puts("75% ANSI: all 81 key centers hit, exact 72 x 72 units");
+    puts("75% ANSI: all 81 keys hit at 72, 32 and 28 logical pixels per 1u edge");
     puts("Header arrow hit area and ARGB panel passed at 1x and 2x");
     return 0;
 }

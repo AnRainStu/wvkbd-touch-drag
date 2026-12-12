@@ -15,13 +15,13 @@ layer is `overlay`, the exclusive zone is zero, and keyboard interactivity is
 
 ### Using it on an ARM64 tablet
 
-Download `wvkbd-touch-drag-0.21-7-aarch64.pkg.tar.zst` and `SHA256SUMS` from
-[v0.21-touch-drag.7](https://github.com/AnRainStu/wvkbd-touch-drag/releases/tag/v0.21-touch-drag.7).
+Download `wvkbd-touch-drag-0.21-8-aarch64.pkg.tar.zst` and `SHA256SUMS` from
+[v0.21-touch-drag.8](https://github.com/AnRainStu/wvkbd-touch-drag/releases/tag/v0.21-touch-drag.8).
 On Arch Linux ARM (`uname -m` reports `aarch64`), verify and install:
 
 ```sh
-grep '  wvkbd-touch-drag-0.21-7-aarch64.pkg.tar.zst$' SHA256SUMS | sha256sum -c - &&
-  sudo pacman -U ./wvkbd-touch-drag-0.21-7-aarch64.pkg.tar.zst
+grep '  wvkbd-touch-drag-0.21-8-aarch64.pkg.tar.zst$' SHA256SUMS | sha256sum -c - &&
+  sudo pacman -U ./wvkbd-touch-drag-0.21-8-aarch64.pkg.tar.zst
 ```
 
 After a successful install, launch it from the niri desktop:
@@ -35,7 +35,7 @@ on-screen keyboard. The release has SHA-256 checksums and no package signature;
 leave your pacman policy in place. The package owns only its two named commands
 and license files. It neither conflicts with nor provides/replaces upstream
 `wvkbd` because it does not install any of its paths. It does not migrate a
-manual installation. Installing 0.21-7 upgrades 0.21-6 in place. In an existing
+manual installation. Installing 0.21-8 upgrades 0.21-7 in place. In an existing
 desktop launcher, use the absolute command above and remove old `simple,special`
 layer selections and fixed size flags such as `-H 540 -L 540` if you want the
 saved touch size to take precedence on the next launch.
@@ -72,21 +72,21 @@ The F row has 15 keys and four quarter-unit gaps, for 16u across. Every
 other row also spans 16u including navigation or arrow keys and padding.
 At the default 72px per row, Backspace is 144px (2u), left Shift and Enter
 are 162px (2.25u), and Space is 450px (6.25u). Other sizes round fractional
-widths to whole pixels. Six 72px rows give a 432px key area, 20% shorter than
-before and still 12px above the minimum 1u target on a typical output.
+widths to whole pixels. Six 72px rows give a 432px key area at the default size.
 
-| 2048×1280 logical usable output, aspect 1.0 | 0.21-6 panel | 0.21-7 panel | 0.21-7 1u |
-| --- | ---: | ---: | ---: |
-| Default | 1244×480 | 1152×480 | 72×72 |
-| Minimum | 1052×408 | 960×408 | 60×60 |
-| Maximum | 1996×762 | 2000×798 | 125×125 |
+| 2048×1280 logical usable output, aspect 1.0 | 0.21-8 panel | 1u hit area |
+| --- | ---: | ---: |
+| Default | 1152×480 | 72×72 |
+| Default minimum | 512×240 | 32×32 |
+| Minimum with `--min-key 28` | 448×216 | 28×28 |
+| Maximum | 2000×798 | 125×125 |
 
 Panel width is now 16 times the rounded 1u width. The extra right-side
 strip went from 92px to 0px; normal key spacing is unchanged. Height is six
 rows plus the header. The size fits the
 usable area with 48px horizontal allowance and an initial 28px bottom gap
-on normal outputs. On a smaller output the whole key area scales down, even
-below 60px if necessary. Outputs too small to fit the keys and 44px touch
+on normal outputs. A smaller output can force keys below the requested
+minimum. Outputs too small to fit the keys and 44px touch
 controls are reported.
 For example, if 2048×1280 is the physical mode rather than the logical one,
 at scale 1.6667 the approximate 1229×768 logical output fits the default
@@ -97,7 +97,11 @@ at scale 1.6667 the approximate 1229×768 logical output fits the default
 Touch the **↗** just left of the **⌄** arrow. Drag up and right to grow, or
 down and left to shrink. The lower edge stays in place where space permits.
 The panel resizes live, preserves the key aspect ratio, and saves on release.
-Key labels scale with the rows; long labels shrink further to fit their keycaps.
+After dragging past a limit, reverse direction to resize without retracing
+the excess travel. Key labels scale with the rows and stay inside their
+keycaps. When either edge of a key is under 40px, longer labels use shorter
+forms (e.g. `Enter` → `↵`, `PgUp` → `P↑`) or are omitted (`Space`); keys
+such as `⌫` and `⇧` keep their symbols. The full key cell remains tappable.
 
 | Option | Default or effect |
 | --- | --- |
@@ -105,6 +109,8 @@ Key labels scale with the rows; long labels shrink further to fit their keycaps.
 | `-H N` / `-L N` | Set the portrait / landscape key-area height; last applicable height flag wins |
 | `--width N` | Requested whole-panel width; when both width and a height are set, the smaller scale wins |
 | `--key-aspect R` | 1u width ÷ height before pixel rounding; 0.5–2.0, default 1.0 |
+| `--min-key N` | Minimum shorter edge of a desktop 1u key; 28–256 logical pixels, default 32 |
+| `--min-scale R` | Minimum desktop row height as a fraction of the default 72px row; 0–1, default 0 (no extra floor) |
 | `--dragbar-height N` | Header height, default 48px, minimum 44px; use `92` for the previous height |
 | `--no-dms-button` | Disable the optional DMS Dock button and its IPC checks |
 | `--bg-alpha N` | Panel background alpha, default 217/255 |
@@ -113,7 +119,10 @@ Key labels scale with the rows; long labels shrink further to fit their keycaps.
 At launch, explicit size flags override the saved size, then built-in
 defaults apply where there is no saved or explicit value. `--width` alone
 sets the scale by width; `--key-aspect` overrides the saved aspect separately.
-All requests are subject to the touch minimum and usable-area maximum.
+The stricter of `--min-key` and `--min-scale` sets the floor, subject to the
+usable area. For example, `--min-scale 0.5` sets a 36px row floor. A saved
+size below the default 32px floor is restored unless explicit limits or
+the usable area constrain it.
 Dragging supersedes startup size flags for the current process and saves
 the key-area height and aspect to `${XDG_CONFIG_HOME:-$HOME/.config}/wvkbd-touch-drag/state`.
 On the next launch omit size flags to reuse the saved size. CLI requests

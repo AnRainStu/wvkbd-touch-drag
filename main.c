@@ -90,8 +90,10 @@ static int dms_output = -1;
 static int64_t dms_deadline, dms_next_probe;
 static struct wl_callback *gesture_frame;
 static uint32_t drag_height;
+static double resize_offset;
+static uint32_t min_key = DEFAULT_MIN_KEY_SIZE, min_unit_height;
 #ifdef RESIZABLE_ANSI
-static bool aspect_defined;
+static bool aspect_defined, min_key_defined;
 static uint32_t saved_height;
 #endif
 static uint32_t resized_height;
@@ -378,6 +380,12 @@ load_size(void)
             saved_height = rows_height;
             if (!aspect_defined)
                 key_aspect = aspect;
+            /* Keep a previously saved compact size usable without repeating CLI flags. */
+            if (!min_key_defined) {
+                uint32_t unit = saved_height / ANSI_ROWS;
+                uint32_t shorter_edge = MIN(unit, (uint32_t)(unit * aspect + 0.5));
+                min_key = MIN(min_key, MAX(SMALLEST_MIN_KEY_SIZE, shorter_edge));
+            }
         }
         fclose(file);
     }
@@ -572,6 +580,7 @@ wl_touch_down(void *data, struct wl_touch *wl_touch, uint32_t serial,
 
     if (kbd_on_resize_handle(&keyboard, touch_x, touch_y)) {
         resizing = true;
+        resize_offset = (keyboard.h - keyboard.handle_height) / ANSI_ROWS;
         kbd_clear_last_popup(&keyboard);
         return;
     }
@@ -964,13 +973,15 @@ redimension_keyboard()
     if (resized_height)
         requested = resized_height;
     struct ansi_size size = ansi_size_for(max_width, max_height - keyboard.handle_height,
-                                         resized_height ? 0 : custom_width, requested, key_aspect);
+                                         resized_height ? 0 : custom_width, requested, key_aspect,
+                                         min_key, min_unit_height);
     if (!size.unit_w || !size.unit_h)
         die("Output too small for keyboard\n");
     keyboard.w = ANSI_UNITS * size.unit_w;
     height = ANSI_ROWS * size.unit_h;
-    if (size.unit_w < MIN_KEY_SIZE || size.unit_h < MIN_KEY_SIZE)
-        fprintf(stderr, "Output too small for 60px keys: %ux%u logical pixels\n", size.unit_w, size.unit_h);
+    if (size.unit_w < min_key || size.unit_h < MAX(min_key, min_unit_height))
+        fprintf(stderr, "Output too small for requested minimum: %ux%u logical pixels per 1u\n",
+                size.unit_w, size.unit_h);
 #else
     uint32_t wanted_width = custom_width ? custom_width : available_width * 0.78;
     keyboard.w = wanted_width < max_width ? wanted_width : max_width;
@@ -1065,14 +1076,18 @@ update_gesture(void)
     bool size_changed = false;
     int32_t left = left_margin, bottom = bottom_margin;
     if (gesture_dirty && resizing) {
-        /* Project onto the corner's allowed direction, relative to touch-down. */
+        /* Project onto the corner's allowed direction in the fixed touch coordinates. */
         double horizontal = ANSI_UNITS * key_aspect, vertical = ANSI_ROWS;
         double delta = (drag_dx * horizontal - drag_dy * vertical) /
                        (horizontal * horizontal + vertical * vertical);
-        int64_t requested = drag_height - keyboard.handle_height + lround(delta) * ANSI_ROWS;
+        long requested_unit = lround(resize_offset + delta);
         struct ansi_size size = ansi_size_for(available_width > 48 ? available_width - 48 : 1,
             (available_height > 56 ? available_height - 28 : available_height) - keyboard.handle_height,
-            0, requested > 0 ? requested : 1, key_aspect);
+            0, requested_unit > 0 ? requested_unit * ANSI_ROWS : 1, key_aspect,
+            min_key, min_unit_height);
+        /* Drop excess travel at either limit so reversing direction responds immediately. */
+        if (requested_unit != (long)size.unit_h)
+            resize_offset = size.unit_h - delta;
         uint32_t new_height = keyboard.handle_height + ANSI_ROWS * size.unit_h;
         size_changed = new_height != keyboard.h;
         keyboard.w = ANSI_UNITS * size.unit_w;
@@ -1161,6 +1176,9 @@ usage(char *argv0)
     fprintf(stderr, "  --height [int] - Key area height in both orientations\n");
 #ifdef RESIZABLE_ANSI
     fprintf(stderr, "  --key-aspect [0.5-2.0] - ANSI key width/height (default 1.0)\n");
+    fprintf(stderr, "  --min-key [pixels]     - Shorter 1u edge (%d-%d, default %d)\n",
+            SMALLEST_MIN_KEY_SIZE, LARGEST_MIN_KEY_SIZE, DEFAULT_MIN_KEY_SIZE);
+    fprintf(stderr, "  --min-scale [0-1]      - Minimum scale relative to default 1u height\n");
 #endif
     fprintf(stderr, "  -R [int]    - Rounding radius in pixels\n");
     fprintf(stderr, "  --fn [font] - Set font (e.g: DejaVu Sans 20)\n");
@@ -1607,6 +1625,20 @@ main(int argc, char **argv)
             if (end == argv[i] || *end || !(key_aspect >= 0.5 && key_aspect <= 2.0))
                 die("--key-aspect requires a number from 0.5 to 2.0\n");
             aspect_defined = true;
+        } else if (!strcmp(argv[i], "--min-key")) {
+            if (i >= argc - 1) die("--min-key requires a value\n");
+            min_key = parse_appearance_option("--min-key", argv[++i], LARGEST_MIN_KEY_SIZE);
+            if (min_key < SMALLEST_MIN_KEY_SIZE)
+                die("--min-key must be at least %d\n", SMALLEST_MIN_KEY_SIZE);
+            min_key_defined = true;
+        } else if (!strcmp(argv[i], "--min-scale")) {
+            if (i >= argc - 1) die("--min-scale requires a value\n");
+            char *end;
+            const char *value = argv[++i];
+            double scale = strtod(value, &end);
+            if (end == value || *end || !(scale >= 0.0 && scale <= 1.0))
+                die("--min-scale requires a number from 0 to 1\n");
+            min_unit_height = (uint32_t)ceil(scale * (KBD_PIXEL_HEIGHT / ANSI_ROWS));
 #endif
         } else if (!strcmp(argv[i], "-R")) {
             if (i >= argc - 1) {

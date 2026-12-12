@@ -716,6 +716,20 @@ kbd_draw_key(struct kbd *kb, struct key *k, enum key_draw_type type)
 {
     const char *label = ((kb->mods & Shift)||((kb->mods & CapsLock) && 
         strlen(k->label) == 1 && isalpha(k->label[0]))) ? k->shift_label : k->label;
+    if (kb->resizable && (k->h < 40 || k->w < 40)) {
+        static const struct { const char *full, *short_label; } compact[] = {
+            {"Backspace", "⌫"}, {"Shift", "⇧"}, {"Enter", "↵"}, {"Tab", "⇥"},
+            {"Space", ""}, {"PgUp", "P↑"}, {"PgDn", "P↓"}, {"Caps", "⇪"},
+            {"Super", "◆"}, {"AltGr", "AG"}, {"Ctrl", "Ctl"}, {"RCtrl", "RCt"},
+            {"Home", "Hm"}, {"Math", "±"}, {"Punct", "…"},
+        };
+        for (size_t i = 0; i < sizeof(compact) / sizeof(*compact); ++i) {
+            if (!strcmp(label, compact[i].full)) {
+                label = compact[i].short_label;
+                break;
+            }
+        }
+    }
     if (kb->debug)
         fprintf(stderr, "Draw key +%d+%d %dx%d -> %s\n", k->x, k->y, k->w, k->h,
                 label);
@@ -723,7 +737,7 @@ kbd_draw_key(struct kbd *kb, struct key *k, enum key_draw_type type)
     if (k->w <= 2 * KBD_KEY_BORDER || k->h <= 2 * KBD_KEY_BORDER)
         return;
     double font_scale = kb->resizable ?
-        (kb->h - kb->handle_height) / 432.0 : 1.0;
+        (kb->h - kb->handle_height) / (double)KBD_PIXEL_HEIGHT : 1.0;
 
     switch (type) {
     case None:

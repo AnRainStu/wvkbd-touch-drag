@@ -51,6 +51,15 @@ can be patched to add new features.
 *--key-aspect* _ratio_
 	Desktop 1u key width-to-height ratio, from 0.5 to 2.0 (default 1.0).
 
+*--min-key* _pixels_
+	Minimum shorter edge of a desktop 1u key, in logical pixels (28–256,
+	default 32). Smaller saved sizes are restored unless an explicit minimum
+	is supplied. The usable output area still limits the size.
+
+*--min-scale* _ratio_
+	Minimum desktop row height relative to the default 72px row (0–1,
+	default 0). The stricter of this and *--min-key* applies, space permitting.
+
 *--dragbar-height* _pixels_
 	Requested top touch bar height (default 48, minimum 44). Use 92 for
 	the previous height. On desktop, drag the upper-right ↗ handle to
